@@ -1,6 +1,6 @@
 /** Translates shaders beside the page, and keeps them for the next visit. IndexedDB is optional, including in private browsing. */
-import { loadTranslator, translateProgram, type WgslProgram } from './translate';
-import type { ShaderPair, Translation } from './warmup';
+import { startTranslator, translateProgram, type WgslProgram } from './translate';
+import type { ShaderPair, Translation, Work } from './warmup';
 
 // Bump when glsl.ts, loosen.ts, the naga build or the serialized WgslProgram changes.
 const VERSION = 1;
@@ -46,18 +46,18 @@ function write(db: IDBDatabase, entries: Map<string, WgslProgram>): Promise<void
   });
 }
 
-async function translate(pairs: ShaderPair[]): Promise<Translation[]> {
+async function translate({ module, pairs }: Work): Promise<Translation[]> {
   const db = await openCache().catch(() => null);
   const pending = new Map<string, WgslProgram>();
   let loading: Promise<void> | undefined;
   try {
-    const result = await Promise.all(pairs.map(async ({ key, vs, fs }): Promise<Translation> => {
+    const result = await Promise.all(pairs.map(async ({ key, vs, fs }: ShaderPair): Promise<Translation> => {
       const hash = db ? await digest(vs, fs).catch(() => '') : '';
       if (db && hash) {
         const hit = await read(db, hash).catch(() => undefined);
         if (hit) return { key, program: hit, cached: true };
       }
-      await (loading ??= loadTranslator());
+      await (loading ??= startTranslator(module));
       try {
         const program = translateProgram(vs, fs);
         if (hash) pending.set(hash, program);
@@ -73,7 +73,7 @@ async function translate(pairs: ShaderPair[]): Promise<Translation[]> {
   }
 }
 
-self.onmessage = async ({ data }: MessageEvent<ShaderPair[]>) => {
+self.onmessage = async ({ data }: MessageEvent<Work>) => {
   try {
     self.postMessage(await translate(data));
   } catch (error) {

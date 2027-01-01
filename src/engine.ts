@@ -31,7 +31,8 @@ import { BATCHED, sceneIndex, type Visit } from './sceneIndex';
 import { CHECK, settled, unsettle } from './settled';
 import { sidesOf, wholeOf } from './sides';
 import { ROW, Stock, drawing, type Draw } from './stock';
-import { LINE_MARK, loadTranslator, translateProgram, type WgslProgram } from './translate';
+import { LINE_MARK, startTranslator, translateProgram, type WgslProgram } from './translate';
+import { translatorModule } from './translator';
 import { UniformStore } from './uniformStore';
 import { VertexSlot } from './vertexSlot';
 import { breath, pipelineKey, pretranslate, type ShaderPair } from './warmup';
@@ -516,7 +517,7 @@ export class Engine {
     });
     device.addEventListener('uncapturederror', (e) => console.error('[eisenkern] webgpu:', e.error.message));
     try {
-      await loadTranslator();
+      await startTranslator(await translatorModule());
       return new Engine(device, gl, options);
     } catch (error) {
       device.destroy();
@@ -669,8 +670,22 @@ export class Engine {
     return `${fog ? (fog.isFogExp2 ? 'F2' : 'F') : ''}${scene.environment ? 'E' : ''}${gl.toneMapping},${gl.outputColorSpace},${gl.shadowMap.enabled ? gl.shadowMap.type : '-'}`;
   }
 
+  /** Says once what a scene asks for and this engine doesn't draw. */
+  private lacks(what: string): void {
+    if (this.said.has(what)) return;
+    this.said.add(what);
+    console.warn(`[eisenkern] not supported yet: ${what}`);
+  }
+  private readonly said = new Set<string>();
+
   /** Asks three for the program, translates it; returns its key ('' if it can't be drawn). */
   private compile(object: THREE.Object3D, material: THREE.Material, scene: THREE.Scene, camera: THREE.Camera): string {
+    const { wireframe, transmission } = material as THREE.MeshPhysicalMaterial;
+    if (wireframe) this.lacks('wireframe (it is drawn filled)');
+    if (transmission > 0) {
+      this.lacks('transmission (the object is left out)');
+      return '';
+    }
     const mesh = object as THREE.Mesh;
     const saved = mesh.material;
     mesh.material = material;
@@ -858,7 +873,10 @@ export class Engine {
   /** What the picture is before anything is drawn. As three's: a colour behind a scene is not tone mapped. */
   private clearOf(scene: THREE.Scene): GPUColorDict {
     const { background } = scene;
-    if (!(background as THREE.Color | null)?.isColor) return { r: 0, g: 0, b: 0, a: this.options.alpha ? 0 : 1 };
+    if (!(background as THREE.Color | null)?.isColor) {
+      if (background) this.lacks('a scene.background other than a colour');
+      return { r: 0, g: 0, b: 0, a: this.options.alpha ? 0 : 1 };
+    }
     (background as THREE.Color).getRGB(this.rgb, this.gl.outputColorSpace);
     return { r: this.rgb.r, g: this.rgb.g, b: this.rgb.b, a: 1 };
   }
@@ -866,8 +884,15 @@ export class Engine {
 
   /** The scene's lights as three gathers and orders them (shadow casters first). */
   private collectLights(scene: THREE.Scene, camera: THREE.Camera): void {
+    const { shadowMap } = this.gl;
+    if (shadowMap.type !== THREE.PCFShadowMap) {
+      this.lacks('shadow maps of another type than PCFShadowMap (that one is used)');
+      shadowMap.type = THREE.PCFShadowMap;
+    }
+    if (scene.overrideMaterial) this.lacks('scene.overrideMaterial');
     const list: THREE.Light[] = [];
     sceneIndex(scene).lights(camera.layers, list);
+    if (list.some((l) => l.castShadow && (l as THREE.PointLight).isPointLight)) this.lacks("a PointLight's shadow");
     this.lights.setup(list);
     this.lights.setupView(list, camera);
     const st = (this.lights.state as { hash?: Record<string, number> }).hash;

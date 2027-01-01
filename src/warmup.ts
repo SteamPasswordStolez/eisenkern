@@ -1,5 +1,6 @@
 import type * as THREE from 'three';
 import { translateProgram, type WgslProgram } from './translate';
+import { translatorModule } from './translator';
 
 /** Lets the browser see to whatever waits (a frame, an answer); goes on right after. */
 export const breath = (): Promise<void> => {
@@ -19,6 +20,12 @@ export interface ShaderPair {
   key: string;
   vs: string;
   fs: string;
+}
+
+/** What a worker is sent. */
+export interface Work {
+  module: WebAssembly.Module;
+  pairs: ShaderPair[];
 }
 
 export type Translation = { key: string; program: WgslProgram; cached: boolean } | { key: string; error: string };
@@ -42,13 +49,14 @@ export async function pretranslate(pairs: ShaderPair[]): Promise<Translation[]> 
 async function translateSome(pairs: ShaderPair[]): Promise<Translation[]> {
   let worker: Worker | undefined;
   try {
+    const module = await translatorModule();
     worker = new Worker(new URL('./translate.worker.ts', import.meta.url), { type: 'module' });
     const w = worker;
     return await new Promise<Translation[]>((resolve, reject) => {
       w.onmessage = ({ data }: MessageEvent<Translation[] | string>) =>
         typeof data === 'string' ? reject(new Error(data)) : resolve(data);
       w.onerror = w.onmessageerror = () => reject(new Error('shader worker failed'));
-      w.postMessage(pairs);
+      w.postMessage({ module, pairs } satisfies Work);
     });
   } catch (error) {
     console.warn('[eisenkern] no worker: shaders are translated on the page', error);

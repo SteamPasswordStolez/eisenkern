@@ -265,11 +265,20 @@ export class Resources {
     }
     const made = this.upload(tex, dim, st?.texture ?? null);
     if (!made) return null;
+    if (!st) tex.addEventListener('dispose', this.forget);
     this.textures.set(tex, made);
     // As three after an upload.
     tex.onUpdate?.(tex);
     return made.binding;
   }
+
+  /** three's `dispose()`: its memory on the card is given back. Drawn with again, it is sent again. */
+  private readonly forget = ({ target }: { target: THREE.Texture }): void => {
+    target.removeEventListener('dispose', this.forget);
+    this.textures.get(target)?.texture.destroy();
+    this.textures.delete(target);
+    this.changes++;
+  };
 
   /** Other numbers in a table that is on the card. False: it isn't that table any more. */
   private resend(tex: THREE.Texture, a: Again): boolean {

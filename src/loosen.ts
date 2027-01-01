@@ -15,7 +15,7 @@
  *  - a direction turned by a matrix of four rows: its fourth part is nought, three rows do;
  *  - what is added or multiplied by nought or one, a matrix that does nothing; numbers beside numbers.
  *
- * The answers are the same to the last digit or two. Sums that lead straight to a whole number (which stone of a wall this is) are done as they were, to
+ * The answers are the same to the last digit or two. Sums that lead straight to a whole number (which tile of a pattern this is) are done as they were, to
  * the last bit: 3 / 3 has to be 1 there and no hair less. Pixels only: two programs' corners have to come out on the very same spot (depth drawn first,
  * then asked for the same). Only naga's own way of writing is read: every sum in brackets of its own, one statement a line, every variable read
  * under a name of its own. A line that can't be read stays as it is; so does a sum of things whose kind isn't known.

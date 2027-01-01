@@ -3,7 +3,6 @@
  * built from shaderxlate/) around the rearranging in glsl.ts. Results are kept per source: a program takes some
  * 20 ms to translate.
  */
-import wasmUrl from './shaderxlate.wasm?url';
 import { finishWgsl, programGlsl, type GlslLayout } from './glsl';
 import { loosen } from './loosen';
 
@@ -17,11 +16,9 @@ interface Exports {
 
 let ex: Exports | null = null;
 
-export async function loadTranslator(): Promise<void> {
-  if (ex) return;
-  const res = await fetch(wasmUrl);
-  const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
-  ex = instance.exports as unknown as Exports;
+/** Before anything can be translated: the page and each worker have one of their own (translator.ts). */
+export async function startTranslator(module: WebAssembly.Module): Promise<void> {
+  ex ??= (await WebAssembly.instantiate(module, {})).exports as unknown as Exports;
 }
 
 const enc = new TextEncoder();
