@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>EISENKERN: does it draw the same?</title>
+    <style>body{color:#e8ecf2;background:#0c0f14;max-width:860px;margin:0 auto;padding:28px 20px 60px;font:14px/1.55 system-ui,sans-serif}h1{margin:0 0 6px;font-size:22px;font-weight:600}p{color:#9aa4b2;margin:0 0 12px}a{color:#a9c7ee}#state{color:#e8ecf2;font-size:16px}#report{border:1px solid #ffffff24;margin:18px 0 22px;padding:14px 16px}#report p{margin:0 0 8px}#line{box-sizing:border-box;color:#e8ecf2;resize:vertical;background:#12161d;border:1px solid #ffffff2e;width:100%;height:84px;padding:8px 10px;font:12px/1.5 ui-monospace,monospace}button{color:#e8ecf2;font:inherit;cursor:pointer;background:0 0;border:1px solid #ffffff2e;margin-top:8px;padding:6px 14px}table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%}td{vertical-align:top;border-top:1px solid #ffffff14;padding:4px 8px 4px 0}td.verdict{width:92px}td.numbers{text-align:right;color:#9aa4b2;width:210px}.same{color:#8fce9b}.gap{color:#d8c07a}.differs{color:#ff8d7d}#state.same{color:#8fce9b}#state.differs{color:#ff8d7d}figure{margin:8px 12px 6px 0;display:inline-block}figure canvas{width:160px;height:160px;display:block}figcaption{color:#9aa4b2;font-size:12px}</style>
+    <script type="module" crossorigin src="./assets/index-6Bk_NMm_.js"></script>
+  </head>
+  <body>
+    <h1>Does it draw the same?</h1>
+    <p>
+      Every line below is a small scene. It is drawn by EISENKERN and by three.js's own WebGLRenderer, some of them while they are
+      being changed, and the two pictures are compared pixel by pixel. This takes about a minute. Nothing is sent anywhere.
+    </p>
+    <p id="state">Starting …</p>
+    <section id="report" hidden>
+      <p>If something differs on your graphics card, an <a id="issue">issue</a> with this line in it helps.</p>
+      <textarea id="line" readonly spellcheck="false"></textarea>
+      <button id="copy" type="button">Copy</button>
+    </section>
+    <table><tbody id="list"></tbody></table>
+  </body>
+</html>
