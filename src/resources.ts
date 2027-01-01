@@ -1,7 +1,7 @@
 /**
- * three's geometry and textures as WebGPU buffers and textures, kept per object and refreshed when three's
- * `version` moves. Textures follow WebGL's addressing (row 0 is the image's
- * bottom row, as three uploads with flipY), so translated shaders sample them as before.
+ * three's geometry and textures as WebGPU buffers and textures, kept per object and refreshed when three's `version`
+ * moves. Textures follow WebGL's addressing (row 0 is the image's bottom row, as three uploads with flipY), so translated
+ * shaders sample them as before.
  */
 import * as THREE from 'three';
 import { BufferBlocks } from './bufferBlocks';

@@ -16,32 +16,23 @@ import { moved as told } from './changeWatch';
  */
 
 /** What a node is. */
-export const DRAWN = 1;
+const DRAWN = 1;
 /** A light. */
-export const LAMP = 2;
+const LAMP = 2;
 /** Brings its matrices up to date by itself, and those of everything under it (cameras, skinned meshes). */
-export const OWN_WAY = 4;
+const OWN_WAY = 4;
 /** Shows one of its children by distance. */
-export const STEPS = 8;
+const STEPS = 8;
 /** One of those children: looked after though hidden, the renderer switches them while drawing. */
-export const LEVEL = 16;
-/** Many copies in one draw. */
-export const MANY = 32;
+const LEVEL = 16;
 /** A BatchedMesh. */
-export const BATCHED = 64;
+export const BATCHED = 32;
 /** Its matrices aren't made in three's plain way (a pivot, a class of its own): asked of itself. */
-const ODD = 128;
-
-/** Stands for "draws on every layer": lights, every pass needs them. */
-export const ALL_LAYERS = -1;
+const ODD = 64;
 
 const base = THREE.Object3D.prototype;
 const baseWorld = base.updateMatrixWorld;
 const baseLocal = base.updateMatrix;
-
-function isMany(o: THREE.Object3D): boolean {
-  return (o as THREE.InstancedMesh).isInstancedMesh === true || ((o as THREE.Mesh).geometry as THREE.InstancedBufferGeometry | undefined)?.isInstancedBufferGeometry === true;
-}
 
 function kindOf(o: THREE.Object3D): number {
   const r = o as THREE.Mesh & { isLine?: boolean; isPoints?: boolean; isSprite?: boolean };
@@ -50,14 +41,13 @@ function kindOf(o: THREE.Object3D): number {
     ((o as THREE.Light).isLight ? LAMP : 0) |
     (o.updateMatrixWorld !== baseWorld ? OWN_WAY : 0) |
     ((o as THREE.LOD).isLOD ? STEPS : 0) |
-    (isMany(o) ? MANY : 0) |
     ((o as THREE.BatchedMesh).isBatchedMesh ? BATCHED : 0) |
     (o.updateMatrix !== baseLocal || !o.matrixWorldAutoUpdate || (o as { pivot?: unknown }).pivot ? ODD : 0)
   );
 }
 
-/** What a pass draws, as `Block.look` finds it: the object, what it is, and where a renderer may keep something of its own for it. True: what is under it is seen to. */
-export type Visit = (o: THREE.Object3D, kind: number, block: Block, at: number) => unknown;
+/** What a pass draws, as `Block.look` finds it: the object, what it is, and where a renderer may keep something of its own for it. */
+export type Visit = (o: THREE.Object3D, kind: number, block: Block, at: number) => void;
 
 /** One child of the scene with everything under it. */
 export class Block {
@@ -67,8 +57,6 @@ export class Block {
   private fresh = true;
   /** Nothing in it moves (freeze.ts). */
   still = false;
-  /** The layers of what shows in it, as of the last `place` (null: never placed). */
-  mask: number | null = null;
 
   /** Every node, those above before those below; `end`: the place after all that is under it; `up`: its parent's place (-1: the scene). */
   private count = 0;
@@ -82,17 +70,14 @@ export class Block {
   private readonly size: THREE.Vector3[] = [];
   private readonly local: number[][] = [];
   private readonly world: number[][] = [];
-  private readonly layers: THREE.Layers[] = [];
 
   /** Only what is drawn, and what stands above it. `kept`: whatever a renderer keeps for it (it stays when the block is laid out again). */
   readonly things: THREE.Object3D[] = [];
   readonly kept: unknown[] = [];
   private past = new Int32Array(0);
   private what = new Uint8Array(0);
-  private readonly on: THREE.Layers[] = [];
-  /** Its lights, each with all that has to show for it to shine, and what draws many copies. */
+  /** Its lights, each with all that has to show for it to shine. */
   readonly lamps: { light: THREE.Light; under: THREE.Object3D[] }[] = [];
-  readonly many: THREE.Object3D[] = [];
 
   constructor(readonly root: THREE.Object3D) {}
 
@@ -102,7 +87,7 @@ export class Block {
     this.fresh = true;
     const had = new Map<THREE.Object3D, unknown>();
     this.things.forEach((o, i) => this.kept[i] !== undefined && had.set(o, this.kept[i]));
-    for (const row of [this.nodes, this.spot, this.turn, this.size, this.local, this.world, this.layers, this.things, this.kept, this.on, this.lamps, this.many]) row.length = 0;
+    for (const row of [this.nodes, this.spot, this.turn, this.size, this.local, this.world, this.things, this.kept, this.lamps]) row.length = 0;
     const end: number[] = [];
     const up: number[] = [];
     const kind: number[] = [];
@@ -119,15 +104,12 @@ export class Block {
       this.size.push(o.scale);
       this.local.push(o.matrix.elements);
       this.world.push(o.matrixWorld.elements);
-      this.layers.push(o.layers);
       up.push(parent);
       kind.push(k);
       end.push(0);
       if (k & LAMP) this.lamps.push({ light: o as THREE.Light, under: above.slice() });
-      if (k & MANY) this.many.push(o);
       const t = this.things.length;
       this.things.push(o);
-      this.on.push(o.layers);
       what.push(k);
       past.push(0);
       let any = (k & (DRAWN | STEPS)) !== 0;
@@ -137,7 +119,7 @@ export class Block {
       end[i] = this.nodes.length;
       if (any) past[t] = this.things.length;
       // Nothing under it either: whatever was put down since is gone too.
-      else this.things.length = this.on.length = what.length = past.length = t;
+      else this.things.length = what.length = past.length = t;
       return any;
     };
     take(this.root, -1, 0);
@@ -158,17 +140,12 @@ export class Block {
         told.n++;
       }
       this.fresh = false;
-      const mask = this.asLeft();
-      if (mask !== null) {
-        this.mask = mask;
-        return;
-      }
+      if (this.asLeft()) return;
     }
     this.fresh = false;
-    const { nodes, end, up, kind, spot, turn, size, local, world, layers, count, still } = this;
+    const { nodes, end, up, kind, spot, turn, size, local, world, count, still } = this;
     /** Under something that stands: whether any of it is elsewhere than it was. (What is added there later brings its own matrices up to date every time.) */
     let other = false;
-    let mask = 0;
     /** Up to here three's own way has seen to them. */
     let done = 0;
     for (let i = 0; i < count; ) {
@@ -198,11 +175,8 @@ export class Block {
         }
         for (let n = 0; still && !other && n < 16; n++) other = was[n] !== world[i]![n];
       }
-      if (k & DRAWN) mask |= layers[i]!.mask;
-      else if (k & LAMP) mask = ALL_LAYERS;
       i++;
     }
-    this.mask = mask;
     if (other) told.n++;
   }
 
@@ -228,10 +202,9 @@ export class Block {
     }
   }
 
-  /** The layers of what shows, if nothing here asks for its matrix; else null. */
-  private asLeft(): number | null {
-    const { nodes, end, kind, layers, count } = this;
-    let mask = 0;
+  /** Whether nothing that shows here asks for its matrix. */
+  private asLeft(): boolean {
+    const { nodes, end, kind, count } = this;
     for (let i = 0; i < count; ) {
       const o = nodes[i]!;
       const k = kind[i]!;
@@ -239,17 +212,15 @@ export class Block {
         i = end[i]!;
         continue;
       }
-      if (o.matrixAutoUpdate || o.matrixWorldNeedsUpdate) return null;
-      if (k & DRAWN) mask |= layers[i]!.mask;
-      else if (k & LAMP) mask = ALL_LAYERS;
+      if (o.matrixAutoUpdate || o.matrixWorldNeedsUpdate) return false;
       i++;
     }
-    return mask;
+    return true;
   }
 
-  /** Every mesh, line, points and sprite that shows and is on one of the layers of `mask`; of `casters`, those that cast a shadow. `eye` picks the levels on the way. */
-  look(mask: number, casters: boolean, eye: THREE.Camera | null, visit: Visit): void {
-    const { things, past, what, on } = this;
+  /** Every mesh, line, points and sprite that shows. `eye` picks the levels of detail on the way. */
+  look(eye: THREE.Camera, visit: Visit): void {
+    const { things, past, what } = this;
     for (let i = 0; i < things.length; ) {
       const o = things[i]!;
       if (!o.visible) {
@@ -257,9 +228,9 @@ export class Block {
         continue;
       }
       const k = what[i]!;
-      if (k & STEPS && eye && (o as THREE.LOD).autoUpdate) (o as THREE.LOD).update(eye);
-      if (k & DRAWN && (on[i]!.mask & mask) !== 0 && (!casters || o.castShadow) && visit(o, k, this, i) === true) i = past[i]!;
-      else i++;
+      if (k & STEPS && (o as THREE.LOD).autoUpdate) (o as THREE.LOD).update(eye);
+      if (k & DRAWN) visit(o, k, this, i);
+      i++;
     }
   }
 }
@@ -314,16 +285,13 @@ export class SceneIndex {
     for (let i = 0; i < order.length; i++) {
       const b = order[i]!;
       if (b.root.visible) b.place(world, moved);
-      else {
-        if (!b.root.matrixWorldNeedsUpdate) b.root.matrixWorldNeedsUpdate = true;
-        b.mask = 0;
-      }
+      else if (!b.root.matrixWorldNeedsUpdate) b.root.matrixWorldNeedsUpdate = true;
     }
   }
 
-  look(mask: number, casters: boolean, eye: THREE.Camera | null, visit: Visit): void {
+  look(eye: THREE.Camera, visit: Visit): void {
     const { order } = this;
-    for (let i = 0; i < order.length; i++) if (order[i]!.root.visible) order[i]!.look(mask, casters, eye, visit);
+    for (let i = 0; i < order.length; i++) if (order[i]!.root.visible) order[i]!.look(eye, visit);
   }
 
   /** The lights that shine on any of `layers`, in the scene's order. */

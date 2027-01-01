@@ -1,7 +1,7 @@
 import { wordsOf, type Words } from './layout';
 
 /** Dynamic offsets are multiples of this. */
-export const UBO_ALIGN = 256;
+const UBO_ALIGN = 256;
 /**
  * Changed blocks this many cells apart (or nearer) go up in one write: fewer calls for a few unchanged bytes. A call
  * takes the main thread about 2 us, as long as 16 kB more in one that is made anyway.

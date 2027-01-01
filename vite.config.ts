@@ -8,6 +8,7 @@ export default defineConfig(({ command, mode }) => ({
   base: './',
   resolve: { alias: { eisenkern: at('src/index.ts') } },
   worker: { format: 'es' },
+  server: { fs: { allow: [at('.')] } },
   build:
     command === 'build' && mode !== 'example'
       ? { target: 'es2022', outDir: 'dist', lib: { entry: at('src/index.ts'), formats: ['es'], fileName: 'eisenkern' }, rollupOptions: { external: ['three'] } }

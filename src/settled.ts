@@ -25,12 +25,6 @@ export function settle<T extends THREE.Material>(material: T): T {
   return material;
 }
 
-/** Uniforms whose value never changes, nor what is in it. Returns them, to be handed on. */
-export function settleValues<T extends Record<string, { value: unknown }>>(uniforms: T): T {
-  for (const u of Object.values(uniforms)) finished.add(u);
-  return uniforms;
-}
-
 /** All materials under `root`. */
 export function settleUnder(root: THREE.Object3D): void {
   root.traverse((o) => {

@@ -1,0 +1,191 @@
+# EISENKERN
+
+A WebGPU engine that draws ordinary three.js scenes, with materials that look as they do in three.js's own WebGL renderer.
+
+[한국어](README.ko.md)
+
+![The example scene, drawn by EISENKERN](docs/example.webp)
+
+## Why it exists
+
+[Strikegy](https://strikegy.xyz) is a first-person shooter that runs in the browser, built on three.js. With up to 128
+soldiers on a map, drawing through WebGL cost the processor too much: in every frame it went through the whole scene, asked
+each object and each material what had changed, worked out what was in view, and passed it all on, call by call.
+
+WebGPU can do most of that for less, and three.js has a WebGPU renderer of its own. But that one takes neither
+`onBeforeCompile` patches nor GLSL in a `ShaderMaterial`. The game has a great many of both, and nobody wanted to write them
+all again. So EISENKERN keeps the scene, the materials and the shaders of three.js as they are, and replaces only what lies
+underneath: how a frame gets to the graphics card. If you start something new, three.js's `WebGPURenderer` is probably the
+better choice.
+
+## How it works
+
+```text
+your three.js scene
+  -> THREE.WebGLRenderer, hidden:  writes the GLSL of each material, draws nothing
+  -> translator (naga, as wasm):   turns it into WGSL, in workers, kept for the next visit
+  -> EISENKERN:                    culls on the GPU, draws indirectly, replays recorded commands
+  -> a WebGPU canvas
+```
+
+three.js's renderer stays in the page as an oracle. It is never told to draw the scene, only asked which shader it would use,
+so lights, fog, tone mapping and your own patches come out as they do there. In the example the two pictures differ only along the
+edges of things. The engine then draws with WebGPU. Large batches are culled by a compute shader and drawn with a handful of indirect
+calls. What has not changed since the last frame is neither asked about nor sent again, and its commands are replayed from render
+bundles.
+
+More in [docs/how-it-works.md](docs/how-it-works.md).
+
+## Quick start
+
+To see it, clone this repository and run the example. It draws one town of 12,000 stones with EISENKERN or with three.js's own renderer,
+whichever you choose in the corner, and says what each of them takes for it.
+
+```bash
+npm install
+npm run dev
+```
+
+In code it looks much like three.js:
+
+```ts
+import * as THREE from 'three';
+import { Eisenkern } from 'eisenkern';
+
+const canvas = document.querySelector('canvas')!;
+const engine = await Eisenkern.create({ canvas, antialias: true }); // throws EisenkernUnsupported without WebGPU
+engine.toneMapping = THREE.ACESFilmicToneMapping;
+engine.setSize(innerWidth, innerHeight, devicePixelRatio);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 200);
+camera.position.set(3, 2, 4);
+camera.lookAt(0, 0, 0);
+
+const sun = new THREE.DirectionalLight(0xffffff, 3);
+sun.position.set(5, 8, 3);
+const box = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ color: 0xb5651d }));
+scene.add(sun, new THREE.HemisphereLight(0xbfd4ff, 0x404030, 1), box);
+
+await engine.ready(scene, camera); // optional: makes the shaders and pipelines now, not in the first frame
+
+requestAnimationFrame(function frame(time) {
+  box.rotation.y = time / 1000;
+  engine.render(scene, camera);
+  requestAnimationFrame(frame);
+});
+```
+
+`await Eisenkern.supported()` says whether there is a graphics card to draw with. Where there is none, `THREE.WebGLRenderer` draws the
+same scene.
+
+Two things help most in a large scene:
+
+* Put what repeats into a `BatchedMesh`. The GPU culls its instances and draws them by itself.
+* Call `freeze(object)` on a child of the scene that never moves or changes again, such as a finished level. Its matrices, materials and
+  commands are then left as they are.
+
+```ts
+import { freeze } from 'eisenkern';
+
+scene.add(level);
+freeze(level);
+```
+
+Options, members and what they default to stand in [src/index.ts](src/index.ts).
+
+### In a project of your own
+
+It is not on npm. Make a package of it and install that. (Not the folder itself: it would bring a second three.js along.)
+
+```bash
+npm install && npm run build && npm pack                      # here: makes eisenkern-1.1.0.tgz
+npm install three@0.186.1 ../eisenkern/eisenkern-1.1.0.tgz    # in your project
+```
+
+This was tried with Vite. Other bundlers have to understand `new Worker(new URL(...))`.
+
+## What it draws, and what it doesn't
+
+| | |
+| --- | --- |
+| **Objects** | `Mesh` (several materials too), `InstancedMesh`, `BatchedMesh`, `SkinnedMesh`, morph targets, `LOD`, `Sprite`, `Points`, `Line`, `LineSegments`, `LineLoop`, dashed lines |
+| **Materials** | `MeshStandardMaterial`, `MeshPhysicalMaterial` without transmission, Lambert, Phong, Basic, Toon, Normal, Matcap, `ShadowMaterial`, `ShaderMaterial` in GLSL, and `onBeforeCompile` patches |
+| **Maps** | colour, normal, bump, displacement, roughness, metalness, ambient occlusion, emissive, light, specular and alpha; `scene.environment`, equirectangular or made by `PMREMGenerator` with `engine.webgl` |
+| **Light** | ambient, hemisphere, directional, point, spot and `RectAreaLight`, `LightProbe`; shadow maps (PCF) of directional and spot lights; `Fog` and `FogExp2` |
+| **The rest** | every tone mapping three.js has, transparency and blending, `alphaTest`, layers, `renderOrder`, orthographic cameras, 4x antialiasing |
+
+Each of these was drawn in a small scene of its own, by the engine and by three.js's renderer, and compared pixel by pixel. They came out the
+same but for rounding, and for the edges of lines.
+
+Not yet, and perhaps never:
+
+* a `scene.background` other than a colour
+* render targets, `EffectComposer` and other post-processing, `scene.overrideMaterial`
+* transmission, VSM shadows, and shadows of point lights (the light itself shines)
+* compressed textures, cube textures, stencil, clipping planes, wireframes (they are drawn filled)
+* an object's `onAfterRender`
+* WebXR
+* TSL and node materials (those are what three.js's own `WebGPURenderer` is for)
+
+For most of these the console says so, once. A material whose shader can't be translated is left out, and the console names it.
+
+## What it needs
+
+* **A browser with WebGPU**, and with WebGL 2 for the hidden renderer. The game uses the engine in Chrome, Edge and their relatives on
+  computers and three.js's renderer everywhere else, so expect rough edges in other browsers and on phones.
+* **three.js 0.186.1, exactly.** The engine calls three's internals, and those can change with any release.
+* **One copy of three in the page.** Importing the engine patches three's prototypes, to hear when something changes.
+
+## The state of it
+
+Honestly: this was made for one game. What lies here is the part that can stand on its own. The game draws with a larger version
+that has shadows, effects and an upscaler of its own built in.
+
+* The interface will change, and not always gently. Pin the version you use.
+* There is no promise of support. Issues and pull requests may wait for a long time, or stay unanswered.
+* It has hardly been used outside the game. This part of it was tried on two graphics cards, both under Windows: a GTX 1660 Ti in Edge
+  and an Intel UHD 630 in Chromium. Look at the example, try it on your scene, and compare it with `WebGLRenderer` before you rely on it.
+
+## Numbers
+
+These are from the game's public patch notes (version 2.0.0, December 2026). The same version of the game was drawn by three.js's WebGL 2
+renderer and by EISENKERN: the map Ashfall, 64 against 64, ultra settings, 1920x1080, on a GTX 1660 SUPER with a Xeon E5-2690 v4, by
+turns, twice each.
+
+| One frame | three.js, WebGL 2 | EISENKERN |
+| --- | --- | --- |
+| Graphics card, mean | 5.0 ms | 4.0 ms |
+| Graphics card, slowest 1% | 14.0 ms | 5.4 ms |
+| Processor, telling the card what to draw | 4.8 ms | 4.1 ms |
+| Processor, all of the page's work | 7.0 ms | 6.4 ms |
+| Triangles | 1.78 million | 1.86 million |
+| Draw calls | 143 | 466 |
+
+What to keep in mind: this was the whole engine inside the game, not the part that lies here. The timers of WebGL and of WebGPU don't
+cover quite the same work, so read the first two rows as a rough guide. Over all its cores together the processor had about as much to do
+either way.
+
+Not everything gains. On an Intel UHD 630, the graphics that come with many processors, the example takes the card longer with EISENKERN than
+with three.js's renderer, though the page has much less to do. And a scene with a few dozen meshes has nothing to gain at all. The example
+tells both times for your own machine.
+
+## Where the ideas come from
+
+* Culling in two phases against a depth pyramid, and drawing what a compute shader found: "GPU-Driven Rendering Pipelines",
+  Ubisoft and RedLynx, [SIGGRAPH 2015](https://advances.realtimerendering.com/s2015/aaltonenhaar_siggraph2015_combined_final_footer_220dpi.pdf)
+* Building that pyramid in few passes: AMD's FidelityFX Single Pass Downsampler
+* Flat arrays in place of a scene tree: "Culling the Battlefield", DICE, GDC 2011
+* Taking over what has changed in one step before drawing: the "extract" phase of Destiny's renderer, Bungie, GDC 2015
+* Commands built once and kept until something says they are stale: Unreal Engine's cached mesh draw commands
+* Few large buffers in place of many small ones: "Approaching Zero Driver Overhead", GDC 2014
+* Values that change kept apart from values that stay: Unity's SRP Batcher, and the per-frame blocks of Unreal and Frostbite
+* Shaders, materials and light: [three.js](https://threejs.org). Translation: naga, from the [wgpu](https://github.com/gfx-rs/wgpu) project
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). What others wrote, and under which licence, is in [THIRD_PARTY.md](THIRD_PARTY.md). The translator's source is in
+[shaderxlate/](shaderxlate/).
+
+Made for the browser FPS [Strikegy](https://strikegy.xyz), with a lot of help from AI (mostly Claude, some of it GPT). *Eisenkern* is German for the iron core
+of a coil.

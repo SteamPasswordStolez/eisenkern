@@ -1,0 +1,21 @@
+[package]
+name = "shaderxlate"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "GLSL to WGSL in the browser, for EISENKERN: naga's GLSL front end and WGSL writer behind four functions."
+publish = false
+
+# What comes in is the GLSL three.js generates, after it has been rearranged in TypeScript (glsl.ts).
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+naga = { version = "26", default-features = false, features = ["glsl-in", "wgsl-out"] }
+pp-rs = "0.2.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

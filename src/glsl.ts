@@ -19,7 +19,7 @@ export const UNIFORM_BLOCKS = [
   { name: 'ObjU', binding: 2, scope: 'object' },
 ] as const;
 /** Texture / sampler pairs start here. */
-export const SAMPLER_BASE = 3;
+const SAMPLER_BASE = 3;
 
 /** Uniforms the same for every draw of a pass (camera, lights, shadows, fog): a value lies with those that change as often as it does. */
 const FRAME_UNIFORMS = new Set([
@@ -52,7 +52,7 @@ const FRAME_UNIFORMS = new Set([
 /** Uniforms of the object drawn. */
 const OBJECT_UNIFORMS = new Set(['modelMatrix', 'modelViewMatrix', 'normalMatrix', 'receiveShadow', 'receiveShadow_b', 'bindMatrix', 'bindMatrixInverse', 'center', 'morphTargetBaseInfluence', 'morphTargetInfluences', 'morphTargetsTextureSize']);
 
-export function uniformScope(name: string): 'frame' | 'material' | 'object' {
+function uniformScope(name: string): 'frame' | 'material' | 'object' {
   return FRAME_UNIFORMS.has(name) ? 'frame' : OBJECT_UNIFORMS.has(name) ? 'object' : 'material';
 }
 
@@ -146,7 +146,7 @@ function declaration(item: string): { qualifiers: string[]; type: string; names:
  * Rearranges one stage. `varyings`: the names of every varying of the program (both stages), so the two
  * get the same locations.
  */
-export function vulkanGlsl(
+function vulkanGlsl(
   pre: string,
   stage: 'vertex' | 'fragment',
   varyings: { name: string; count: number }[],
@@ -306,7 +306,7 @@ export function vulkanGlsl(
 }
 
 /** The varyings a stage declares (`out` in the vertex stage, `in` in the fragment stage), from preprocessed text. */
-export function varyingsOf(pre: string, stage: 'vertex' | 'fragment'): { name: string; count: number }[] {
+function varyingsOf(pre: string, stage: 'vertex' | 'fragment'): { name: string; count: number }[] {
   const out: { name: string; count: number }[] = [];
   for (const it of items(pre.replace(/\bvarying\b/g, stage === 'vertex' ? 'out' : 'in'))) {
     if (/^layout\b/.test(it)) continue;

@@ -1061,7 +1061,7 @@ export class Engine {
     if (s.frame === this.frameId) return s;
     this.stock = s;
     s.begin(this.frameId);
-    if (scene.visible) sceneIndex(scene).look(-1, false, eye, this.take);
+    if (scene.visible) sceneIndex(scene).look(eye, this.take);
     s.end();
     return s;
   }
