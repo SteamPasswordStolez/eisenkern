@@ -167,7 +167,8 @@ cover quite the same work, so read the first two rows as a rough guide. Over all
 either way.
 
 Not everything gains. On an Intel UHD 630, the graphics that come with many processors, the example takes the card longer with EISENKERN than
-with three.js's renderer, though the page has much less to do. And a scene with a few dozen meshes has nothing to gain at all. The example
+with three.js's renderer, though the page has much less to do. Most of that is the order things are drawn in; `gpuCulling: false` has the page
+sort them, as three.js does. And a scene with a few dozen meshes has nothing to gain at all. The example
 tells both times for your own machine.
 
 ## Where the ideas come from

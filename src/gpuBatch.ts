@@ -9,8 +9,9 @@
  * Where the instances are is read from three's table of matrices, so moving some costs no more than sending that.
  *
  * three draws the nearest first, so that what they hide isn't shaded. Here every shape has a stretch for each of a few
- * steps (BINS) of how large a thing is on the screen, and the draws go from the largest to the smallest: as good as sorted,
- * for nothing. Shadow maps shade nothing, and make do with one.
+ * steps (BINS) of how large a thing is on the screen, and the draws go from the largest to the smallest. That is a rougher
+ * order, and shadow maps have none: a GTX 1660 Ti hardly minds, an Intel UHD 630 takes a third less for the example where the
+ * page sorts (`gpuCulling: false`).
  *
  * Occlusion, if asked for, goes in two phases a frame (main view): phase 1 draws what was visible last frame (and is in
  * view now), the depth of that (and of everything else drawn first) becomes a depth pyramid, phase 2 tests the rest

@@ -79,8 +79,12 @@ A `BatchedMesh` holds many instances of several shapes. three looks at each inst
 gives one call for each that is in view. Here a compute shader does it (`gpuBatch.ts`): it reads where the instances are from
 three's own table of matrices, tests the sphere round each against the view, and writes the numbers of those in view into a
 table. A few indirect draws for each shape then draw them all. They go by size on the screen, the largest first, so that near
-things hide far ones before those are shaded; three sorts its list for that. As long as no instance comes or goes, the processor has
-the same little to do for ten instances and for ten thousand.
+things hide far ones before those are shaded. As long as no instance comes or goes, the processor has the same little to do for ten
+instances and for ten thousand.
+
+That order is rougher than three's, which sorts its list, and shadow maps go without one. A fast card hardly notices. An Intel UHD 630
+does: with `gpuCulling: false`, where the page sorts, it took 32 ms for a frame of the example instead of 47, and the page 10 ms or more
+instead of 1.
 
 With `occlusionCulling` the main view goes in two phases, so that nothing visible is ever missing:
 

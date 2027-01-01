@@ -15,7 +15,10 @@ export interface EisenkernOptions {
   alpha?: boolean;
   /** Which graphics card, where there are two (default: the browser's choice; Chrome on Windows always takes its own). */
   powerPreference?: GPUPowerPreference;
-  /** BatchedMeshes are culled and drawn by the graphics card itself (default: true). */
+  /**
+   * BatchedMeshes are culled and drawn by the graphics card itself (default: true). The page has far less to do then, but what is near
+   * is drawn first only roughly, where three sorts: integrated graphics may take less time without it.
+   */
   gpuCulling?: boolean;
   /** What is hidden behind other things is left out of those as well (default: false). Worth its cost where much is. */
   occlusionCulling?: boolean;

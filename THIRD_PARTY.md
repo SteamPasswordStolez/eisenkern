@@ -45,12 +45,14 @@ Apache-2.0. Where there is a choice, MIT is taken.
 engine calls its internals while it runs, translates the shaders it writes, and follows its logic wherever the picture has to
 come out the same. Its notice is below with the others.
 
-What `npm run build` makes does hold a little of it. `WebGLLights` and `WebGLMaterials` are not part of what three.js exports, so they
-are copied into `dist/`, with the small classes they need. Keep this file with a build that you hand on.
+What `npm run build` makes does hold a little of it. `WebGLLights`, `WebGLMaterials`, `WebGLMorphtargets` and `DFGLUTData` are not part of
+what three.js exports, so they are copied into `dist/`, with the small classes they need. Keep this file with a build that you hand on.
 
 ## In our own source
 
 The fingerprint of texts in `src/pipelineStore.ts` mixes its numbers the way cyrb53 does: (c) 2018 bryc (github.com/bryc), public domain.
+The two matrix functions at the end of `src/sceneIndex.ts` are three.js's `Matrix4.compose` and `multiplyMatrices`, rewritten for bare arrays (MIT,
+as above).
 
 ## Only for development
 
