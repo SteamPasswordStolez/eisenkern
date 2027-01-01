@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { WebGLLights } from 'three/src/renderers/webgl/WebGLLights.js';
 import { WebGLMaterials } from 'three/src/renderers/webgl/WebGLMaterials.js';
+import { WebGLMorphtargets } from 'three/src/renderers/webgl/WebGLMorphtargets.js';
 import { getDFGLUT } from 'three/src/renderers/shaders/DFGLUTData.js';
 import { BlockWriter, mat3, mat4, type BlockMember, type Uniform } from './blockWriter';
 import { geometryStamp, moved, watchAttribute, watchTexture, type Stamp } from './changeWatch';
@@ -28,6 +29,7 @@ import { QuadInputs } from './quadInputs';
 import { Resources, samplingOf, type IndexSource, type TextureBinding, type VertexSource } from './resources';
 import { BATCHED, sceneIndex, type Visit } from './sceneIndex';
 import { CHECK, settled, unsettle } from './settled';
+import { sidesOf, wholeOf } from './sides';
 import { ROW, Stock, drawing, type Draw } from './stock';
 import { LINE_MARK, loadTranslator, translateProgram, type WgslProgram } from './translate';
 import { UniformStore } from './uniformStore';
@@ -59,6 +61,8 @@ const SOURCES: Record<string, number> = {
   batchingIdTexture: FROM_OBJECT,
   batchingColorTexture: FROM_OBJECT,
   boneTexture: FROM_OBJECT,
+  morphTargetsTexture: FROM_OBJECT,
+  morphTexture: FROM_OBJECT,
   directionalShadowMap: FROM_SUN,
   spotShadowMap: FROM_SPOT,
   dfgLUT: FROM_DFG,
@@ -455,6 +459,7 @@ export class Engine {
   private multisampleColor: GPUTexture | null = null;
   private depthView: GPUTextureView | null = null;
   private dfg: THREE.Texture | null = null;
+  /** Which lights there are, and what else of the scene the shaders are made for. */
   private lightsKey = '';
   /** The shadow casters among them, in the order of the shaders' map arrays. */
   private sunCasters: THREE.Light[] = [];
@@ -596,7 +601,7 @@ export class Engine {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh && !(o as THREE.Line).isLine && !(o as unknown as THREE.Points).isPoints && !(o as THREE.Sprite).isSprite) return;
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-        visit(mesh, material, false);
+        for (const side of sidesOf(material)) visit(mesh, side, false);
         if (o.castShadow && this.gl.shadowMap.enabled) visit(mesh, this.shadowMaterial(o, material), true);
       }
     });
@@ -645,7 +650,7 @@ export class Engine {
 
   /** The translated program three builds for this object and material (compiled on the oracle once). */
   private program(object: THREE.Object3D, material: THREE.Material, scene: THREE.Scene, camera: THREE.Camera): Program | null {
-    const traits = `|${(object as THREE.Line).isLine ? 'L' : ''}${(object as THREE.InstancedMesh).isInstancedMesh ? 'I' : ''}${(object as THREE.BatchedMesh).isBatchedMesh ? 'B' : ''}${(object as THREE.SkinnedMesh).isSkinnedMesh ? 'S' : ''}${object.receiveShadow ? 'R' : ''}${(object as THREE.InstancedMesh).instanceColor || (object as unknown as { _colorsTexture?: unknown })._colorsTexture ? 'C' : ''}|${attributesOf(object)}|${this.lightsKey}|${this.sceneKey(scene)}`;
+    const traits = `|${(object as THREE.Line).isLine ? 'L' : ''}${(object as THREE.InstancedMesh).isInstancedMesh ? 'I' : ''}${(object as THREE.BatchedMesh).isBatchedMesh ? 'B' : ''}${(object as THREE.SkinnedMesh).isSkinnedMesh ? 'S' : ''}${object.receiveShadow ? 'R' : ''}${(object as THREE.InstancedMesh).instanceColor || (object as unknown as { _colorsTexture?: unknown })._colorsTexture ? 'C' : ''}|${attributesOf(object)}|${this.lightsKey}`;
     let byMaterial = this.programOf.get(material);
     if (!byMaterial) this.programOf.set(material, (byMaterial = new Map()));
     let key = byMaterial.get(material.version + traits);
@@ -866,7 +871,7 @@ export class Engine {
     this.lights.setup(list);
     this.lights.setupView(list, camera);
     const st = (this.lights.state as { hash?: Record<string, number> }).hash;
-    const key = st ? Object.values(st).join(',') : String(list.length);
+    const key = `${st ? Object.values(st).join(',') : list.length}|${this.sceneKey(scene)}`;
     // The very string of last time where it says the same: every draw compares it with the one it was made for.
     this.lightsKey = this.keyOfLights.get(key) ?? (this.keyOfLights.set(key, key), key);
     this.sunCasters = list.filter((l) => l.castShadow && (l as THREE.DirectionalLight).isDirectionalLight);
@@ -1052,9 +1057,9 @@ export class Engine {
     if (Array.isArray(mats)) {
       for (const g of geometry.groups) {
         const m = mats[g.materialIndex ?? 0];
-        if (m && m.visible) this.row(mesh, drawOf(draws, mesh, geometry, m, g), gpu, block.still);
+        if (m && m.visible) for (const side of sidesOf(m)) this.row(mesh, drawOf(draws, mesh, geometry, side, g), gpu, block.still);
       }
-    } else if (mats && mats.visible) this.row(mesh, drawOf(draws, mesh, geometry, mats, null), gpu, block.still);
+    } else if (mats && mats.visible) for (const side of sidesOf(mats)) this.row(mesh, drawOf(draws, mesh, geometry, side, null), gpu, block.still);
   };
 
   /** The row of something that stands, as it was; only what a page does switch over on such things is asked for. */
@@ -1293,6 +1298,15 @@ export class Engine {
     this.stats.draws++;
     this.stats.calls += this.batches.placeOf(r.mesh, false)!.count;
   }
+
+  /** What three's shaders are to know of a mesh's morph targets: three works it out and tells a program of ours. */
+  private morphsOf(mesh: THREE.Mesh): Record<string, unknown> {
+    this.morphs ??= new (WebGLMorphtargets as unknown as new (gl: unknown, capabilities: unknown, textures: unknown) => { update(o: THREE.Mesh, g: THREE.BufferGeometry, program: unknown): void })(this.gl.getContext(), this.gl.capabilities, null);
+    const told: Record<string, unknown> = {};
+    this.morphs.update(mesh, mesh.geometry, { getUniforms: () => ({ setValue: (_: unknown, name: string, value: unknown) => void (told[name] = value) }) });
+    return told;
+  }
+  private morphs: { update(o: THREE.Mesh, g: THREE.BufferGeometry, program: unknown): void } | null = null;
 
   /** Starts a pass's caches (drawScene). `proj`: what the pass draws with, depth 0..1. */
   private beginPass(scene: THREE.Scene, camera: THREE.Camera, proj: THREE.Matrix4): void {
@@ -1537,7 +1551,7 @@ export class Engine {
     const batch = object as unknown as { _matricesTexture?: THREE.Texture; _indirectTexture?: THREE.Texture; _colorsTexture?: THREE.Texture };
     // A batch's tables stay as long as it does, and say so when something in them moves (changeWatch.ts).
     const { tables } = st;
-    const known = !(object as THREE.SkinnedMesh).isSkinnedMesh;
+    const known = !!object && (object as THREE.BatchedMesh).isBatchedMesh === true;
     if (known && tables.epoch === this.epoch && tables.told.n === tables.heard && tables.matrices === batch._matricesTexture && tables.ids === batch._indirectTexture && tables.colours === batch._colorsTexture) return false;
     tables.heard = tables.told.n;
     tables.epoch = known ? this.epoch : -1;
@@ -1556,6 +1570,7 @@ export class Engine {
       }
       if (b.name === 'batchingTexture') from = batch._matricesTexture;
       else if (b.name === 'batchingColorTexture') from = batch._colorsTexture;
+      else if (b.name === 'morphTargetsTexture' || b.name === 'morphTexture') from = this.morphsOf(object as THREE.Mesh)[b.name] as THREE.Texture | undefined;
       else {
         const { skeleton } = object as THREE.SkinnedMesh;
         if (skeleton) {
@@ -1669,7 +1684,7 @@ export class Engine {
       }
     }
     for (const m of o.rest) {
-      const value = m.name === 'center' ? ((object as THREE.Sprite).center ?? uniforms.center?.value) : (object as unknown as Record<string, unknown>)[m.name];
+      const value = m.name === 'center' ? ((object as THREE.Sprite).center ?? uniforms.center?.value) : m.name.startsWith('morph') ? this.morphsOf(object as THREE.Mesh)[m.name] : (object as unknown as Record<string, unknown>)[m.name];
       writeValue(words, at + m.offset, m.type, value);
     }
     if (words.other && at === kept) this.store.mark(at, size);
@@ -1700,7 +1715,10 @@ export class Engine {
   private draw(pass: GPURenderPassEncoder, d: Draw, scene: THREE.Scene, camera: THREE.Camera, replays?: Replay[]): void {
     const { object, geometry, group, gpu, material: source } = d;
     const { shadow, id: slot } = this.kind;
-    const material = shadow ? this.shadowMaterial(object, source) : source;
+    const whole = shadow ? wholeOf(source) : source;
+    // (Both sides of a thing throw one shadow.)
+    if (whole !== source && source.side === THREE.FrontSide) return;
+    const material = shadow ? this.shadowMaterial(object, whole) : source;
     if (!material.visible) return;
     const batched = (object as THREE.BatchedMesh).isBatchedMesh ? (object as THREE.BatchedMesh) : null;
     // three's hooks: BatchedMesh works out its draw list for this camera there, which the card does for those it culls.
@@ -1715,7 +1733,7 @@ export class Engine {
     if (!st || st.material !== material || st.start !== start0) st = kept[slot] = this.stateOf(object, material, start0);
     const inst = object as THREE.InstancedMesh;
     const hasColor = !!inst.instanceColor;
-    if (!st.program || st.materialVersion !== material.version || st.lightsKey !== this.lightsKey || st.receive !== object.receiveShadow || st.color !== hasColor) {
+    if (!st.program || st.materialVersion !== material.version || st.lightsKey !== this.lightsKey || st.receive !== object.receiveShadow || st.color !== hasColor || (st.geometry !== null && st.geometry !== geometry)) {
       st.program = this.program(object, material, scene, camera);
       st.materialVersion = material.version;
       st.lightsKey = this.lightsKey;
@@ -2041,7 +2059,9 @@ const stepOf = (a: unknown): GPUVertexStepMode =>
 /** What of a shape's attributes three's programs depend on. */
 function attributesOf(o: THREE.Object3D): string {
   const a = (o as THREE.Mesh).geometry?.attributes;
-  return a ? `${a.color ? a.color.itemSize : ''}${a.tangent ? 't' : ''}${a.normal ? 'n' : ''}` : '';
+  const m = (o as THREE.Mesh).geometry?.morphAttributes;
+  const morphs = m && (m.position ?? m.normal ?? m.color)?.length;
+  return a ? `${a.color ? a.color.itemSize : ''}${a.tangent ? 't' : ''}${a.normal ? 'n' : ''}${morphs ? `m${morphs}${m.position ? 'p' : ''}${m.normal ? 'n' : ''}${m.color ? 'c' : ''}` : ''}` : '';
 }
 
 /** Blends with a factor that is set on the pass. */

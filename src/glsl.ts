@@ -50,7 +50,7 @@ const FRAME_UNIFORMS = new Set([
   'fogFar',
 ]);
 /** Uniforms of the object drawn. */
-const OBJECT_UNIFORMS = new Set(['modelMatrix', 'modelViewMatrix', 'normalMatrix', 'receiveShadow', 'receiveShadow_b', 'bindMatrix', 'bindMatrixInverse', 'center']);
+const OBJECT_UNIFORMS = new Set(['modelMatrix', 'modelViewMatrix', 'normalMatrix', 'receiveShadow', 'receiveShadow_b', 'bindMatrix', 'bindMatrixInverse', 'center', 'morphTargetBaseInfluence', 'morphTargetInfluences', 'morphTargetsTextureSize']);
 
 export function uniformScope(name: string): 'frame' | 'material' | 'object' {
   return FRAME_UNIFORMS.has(name) ? 'frame' : OBJECT_UNIFORMS.has(name) ? 'object' : 'material';
@@ -271,6 +271,7 @@ export function vulkanGlsl(
     header.push('layout(location = 0) out vec4 xlate_FragColor;');
     code = code.replace(/\bgl_FragColor\b/g, 'xlate_FragColor');
   }
+  if (stage === 'vertex') code = largest(code);
   code = splitSamplers(code, samplers);
   if (drawId) code = code.replace(/\b_gl_DrawID\b/g, 'int( gl_InstanceIndex )');
   if (matInputs.length)
@@ -314,6 +315,19 @@ export function varyingsOf(pre: string, stage: 'vertex' | 'fragment'): { name: s
     if (stage === 'vertex' ? d.qualifiers.includes('out') : d.qualifiers.includes('in')) for (const n of d.names) out.push(n);
   }
   return out;
+}
+
+/** A vertex has no neighbours to tell which size of a picture it needs: GLSL takes the largest then, WGSL wants it said. */
+function largest(code: string): string {
+  let out = '';
+  let at = 0;
+  for (const m of code.matchAll(/\btexture\s*\(/g)) {
+    if (m.index < at) continue;
+    const { args, end } = callArgs(code, m.index + m[0].length - 1);
+    out += `${code.slice(at, m.index)}textureLod(${largest(code.slice(args[0]![0], args[1]![1]))}, 0.0)`;
+    at = end + 1;
+  }
+  return out + code.slice(at);
 }
 
 /**
