@@ -37,7 +37,8 @@ edges of things. The engine then draws with WebGPU. Large batches are culled by 
 calls. What has not changed since the last frame is neither asked about nor sent again, and its commands are replayed from render
 bundles.
 
-More in [docs/how-it-works.md](docs/how-it-works.md).
+More in [docs/how-it-works.md](docs/how-it-works.md). And how the whole game is drawn, not the engine alone: 45 techniques, what each one
+brought in milliseconds, and 26 things we tried and dropped, in [docs/techniques.md](docs/techniques.md).
 
 ## Quick start
 

@@ -35,7 +35,8 @@ three.js의 렌더러는 물어보면 답해 주는 역할로만 페이지에 �
 가장자리에서만 조금 다릅니다. 그다음은 엔진이 WebGPU로 그립니다. 큰 묶음은 컴퓨트 셰이더가 보이는 것만 골라서 간접 그리기(indirect draw)
 몇 번으로 끝냅니다. 지난 프레임에서 바뀌지 않은 것은 다시 묻지도 보내지도 않고, 그리는 명령은 렌더 번들에 담아 둔 것을 다시 씁니다.
 
-자세한 이야기는 [docs/how-it-works.md](docs/how-it-works.md)에 있습니다(영어).
+자세한 이야기는 [docs/how-it-works.md](docs/how-it-works.md)에 있습니다(영어). 엔진만이 아니라 게임 화면 전체를 그리는 기법 45가지와
+그것으로 번 시간, 해 보고 버린 것 26가지는 [docs/techniques.ko.md](docs/techniques.ko.md)에 한국어로 모았습니다.
 
 ## 바로 써 보기
 
