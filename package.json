@@ -3,6 +3,8 @@
   "version": "1.1.0",
   "description": "A WebGPU engine that draws plain three.js scenes, with the shaders three.js itself writes for them.",
   "license": "MIT",
+  "homepage": "https://github.com/SteamPasswordStolez/eisenkern#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/SteamPasswordStolez/eisenkern.git" },
   "type": "module",
   "main": "./dist/eisenkern.js",
   "types": "./dist/index.d.ts",
