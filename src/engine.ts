@@ -16,7 +16,7 @@ import { WebGLMaterials } from 'three/src/renderers/webgl/WebGLMaterials.js';
 import { WebGLMorphtargets } from 'three/src/renderers/webgl/WebGLMorphtargets.js';
 import { getDFGLUT } from 'three/src/renderers/shaders/DFGLUTData.js';
 import { BlockWriter, mat3, mat4, type BlockMember, type Uniform } from './blockWriter';
-import { geometryStamp, moved, watchAttribute, watchTexture, type Stamp } from './changeWatch';
+import { geometryStamp, lookAtShape, moved, watchAttribute, watchTexture, type Shape, type Stamp } from './changeWatch';
 import { FrameValues, type Part } from './frameValues';
 import { UNIFORM_BLOCKS } from './glsl';
 import { GpuBatches } from './gpuBatch';
@@ -27,9 +27,9 @@ import { padUniforms } from './padUniforms';
 import { PipelineStore, fingerprintOf, type PipelineShape } from './pipelineStore';
 import { QuadInputs } from './quadInputs';
 import { Resources, samplingOf, type IndexSource, type TextureBinding, type VertexSource } from './resources';
-import { BATCHED, sceneIndex, type Visit } from './sceneIndex';
+import { BATCHED, SPRITE, sceneIndex, type Visit } from './sceneIndex';
 import { CHECK, settled, unsettle } from './settled';
-import { sidesOf, wholeOf } from './sides';
+import { sidesOf } from './sides';
 import { ROW, Stock, drawing, type Draw } from './stock';
 import { LINE_MARK, startTranslator, translateProgram, type WgslProgram } from './translate';
 import { translatorModule } from './translator';
@@ -191,6 +191,8 @@ interface MaterialState extends Bound {
   /** It is finished (settled.ts): looked through as a whole only in one frame of CHECK, in which one is `turn`'s to say. */
   settled: boolean;
   turn: number;
+  /** How it is laid on the picture (`laid`). */
+  laid: number;
   /** three's record of it. */
   props: Reflected | null;
   /** The scene's sky (`skyOf`) its block was last written under. */
@@ -246,6 +248,8 @@ interface Standing {
   places: number;
   colours: THREE.InstancedBufferAttribute | null;
   tints: number;
+  /** What is in the bundle. */
+  calls: number;
   triangles: number;
   /** What all the draws of a pass have in common, as it was then. */
   lights: string;
@@ -289,9 +293,16 @@ interface DrawState extends Bound {
   materialVersion: number;
   lightsKey: string;
   receive: boolean;
-  color: boolean;
+  /** What else three chooses a program by: what the object has of its own (`extrasOf`), what its shape has (`attributesOf`), and two things of the material's that may change without a word. */
+  extras: number;
+  made: string;
+  toneMapped: boolean;
+  sky: number;
   shared: MaterialState | null;
   pipe: GPURenderPipeline | null;
+  /** How its material was laid on the picture when that was made, and which side of it shows. */
+  laid: number;
+  side: number;
   filterKey: string;
   vsrc: VertexSource[];
   vertices: VertexSlot[];
@@ -299,7 +310,7 @@ interface DrawState extends Bound {
   mirrored: boolean;
   /** The geometry they come from, how often it had changed by then, and an instanced mesh's own two attributes. */
   geometry: THREE.BufferGeometry | null;
-  shape: Stamp | null;
+  shape: Shape | null;
   shaped: number;
   /** The tables of a batch as they were last looked through, and what has been said about them since (`ownTextures`). */
   tables: { told: Stamp; heard: number; epoch: number; matrices: unknown; ids: unknown; colours: unknown };
@@ -326,12 +337,14 @@ interface DrawState extends Bound {
   need: number;
 }
 
+/** (Every field by its name, and those every draw asks for first: thousands of these are gone through in a frame, and they lie in memory as they are written here.) */
 function newState(material: THREE.Material, start: number): DrawState {
   return {
-    ...bound(), material, start, program: null, materialVersion: -1, lightsKey: '', receive: false, color: false, shared: null,
-    pipe: null, filterKey: '', vsrc: [], vertices: [], vsets: [], mirrored: false,
-    geometry: null, shape: null, shaped: -1, tables: { told: { n: 0 }, heard: 0, epoch: -1, matrices: null, ids: null, colours: null }, places: null, placesVersion: -1, colours: null, coloursVersion: -1, index: null, total: 0,
-    kept: -1, size: 0, pass: -1, world: new Float64Array(16).fill(NaN), flipped: false, holds: false, viewed: -1, origin: null, records: [], need: CALM,
+    material, start, program: null, materialVersion: -1, lightsKey: '', receive: false, extras: 0, toneMapped: true, sky: 0,
+    geometry: null, shape: null, shaped: -1, shared: null, set: null, setStamp: -1, pipe: null, laid: -1, side: -1, filterKey: '',
+    mirrored: false, flipped: false, holds: false, origin: null, world: new Float64Array(16).fill(NaN), kept: -1, pass: -1, viewed: -1, total: 0, index: null, vsets: [], records: [], need: CALM,
+    size: 0, made: '', vsrc: [], vertices: [], places: null, placesVersion: -1, colours: null, coloursVersion: -1,
+    tables: { told: { n: 0 }, heard: 0, epoch: -1, matrices: null, ids: null, colours: null }, seen: [], views: [], filterable: [], sets: [],
   };
 }
 
@@ -374,8 +387,11 @@ function outside(sides: Float64Array, at: Float64Array, i: number): boolean {
   return false;
 }
 
-const nearFirst = (a: Draw, b: Draw) => a.renderOrder - b.renderOrder || a.z - b.z || a.turn - b.turn;
-const farFirst = (a: Draw, b: Draw) => a.renderOrder - b.renderOrder || b.z - a.z || a.turn - b.turn;
+/** (Not among the type declarations.) */
+const idOf = (m: THREE.Material): number => (m as unknown as { id: number }).id;
+// (three has materials in the order they were made before the distance of opaque things. Here it only decides between two in the very same place.)
+const nearFirst = (a: Draw, b: Draw) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || a.z - b.z || idOf(a.material) - idOf(b.material) || a.object.id - b.object.id || a.turn - b.turn;
+const farFirst = (a: Draw, b: Draw) => a.groupOrder - b.groupOrder || a.renderOrder - b.renderOrder || b.z - a.z || a.object.id - b.object.id || a.turn - b.turn;
 /**
  * Puts a list in order that was in order a frame ago. `last`: that one, by the same pass; it is brought up to date. What is
  * in both goes in the old order, what has come behind it, and then each is moved past those it has passed since: a
@@ -444,7 +460,7 @@ export class Engine {
   private readonly programs = new Map<string, Program>();
   private readonly frameLayouts = new Map<string, FrameLayout>();
   private readonly objectLayouts = new Map<string, ObjectLayout>();
-  private readonly programOf = new WeakMap<THREE.Material, Map<string, string>>();
+  private readonly programOf = new WeakMap<THREE.Material, { version: number; keys: Map<string, string> }>();
   private readonly failed = new Set<string>();
   private readonly pipes: PipelineStore;
   private readonly layouts = new Map<string, GPUBindGroupLayout>();
@@ -477,7 +493,7 @@ export class Engine {
   private readonly standardUniforms = !!navigator.gpu.wgslLanguageFeatures?.has('uniform_buffer_standard_layout');
   private readonly msaa: boolean;
   /** What the last frame drew. `calls` and `triangles`: the commands given and what they draw, without what the card draws by itself (`batchTriangles`). */
-  readonly stats = { draws: 0, calls: 0, triangles: 0, skipped: 0 };
+  readonly stats = { draws: 0, calls: 0, bundles: 0, triangles: 0, skipped: 0 };
 
   private constructor(
     readonly device: GPUDevice,
@@ -644,22 +660,19 @@ export class Engine {
     // (With the usual way of sampling: what its textures turn out to be is known once they are there.)
     const filterable = p.bindings.map((b) => b.sample === 'float' && (this.device.features.has('float32-filterable') || b.source !== FROM_OBJECT));
     for (let i = 1; i < filterable.length; i += 2) filterable[i] = filterable[i - 1]!;
-    this.pipeline(p, filterable, built, material, mesh.matrixWorld.determinant() < 0, shadow);
+    const flat = strideOf(mesh) !== 0 || (mesh as unknown as THREE.Points).isPoints === true;
+    this.pipeline(p, filterable, built, material, mesh.isMesh && mesh.matrixWorld.determinant() < 0, shadow, flat);
   }
 
   // ---------------------------------------------------------------------------------------------- programs
 
   /** The translated program three builds for this object and material (compiled on the oracle once). */
   private program(object: THREE.Object3D, material: THREE.Material, scene: THREE.Scene, camera: THREE.Camera): Program | null {
-    const traits = `|${(object as THREE.Line).isLine ? 'L' : ''}${(object as THREE.InstancedMesh).isInstancedMesh ? 'I' : ''}${(object as THREE.BatchedMesh).isBatchedMesh ? 'B' : ''}${(object as THREE.SkinnedMesh).isSkinnedMesh ? 'S' : ''}${object.receiveShadow ? 'R' : ''}${(object as THREE.InstancedMesh).instanceColor || (object as unknown as { _colorsTexture?: unknown })._colorsTexture ? 'C' : ''}|${attributesOf(object)}|${this.lightsKey}`;
-    let byMaterial = this.programOf.get(material);
-    if (!byMaterial) this.programOf.set(material, (byMaterial = new Map()));
-    let key = byMaterial.get(material.version + traits);
-    if (key === undefined) {
-      key = this.compile(object, material, scene, camera);
-      // three temporarily switches sides when compiling transparent DoubleSide materials, which moves their version.
-      byMaterial.set(material.version + traits, key);
-    }
+    const traits = `${(object as THREE.Line).isLine ? 'L' : ''}${(object as unknown as THREE.Points).isPoints ? 'P' : ''}${(object as THREE.InstancedMesh).isInstancedMesh ? 'I' : ''}${(object as THREE.BatchedMesh).isBatchedMesh ? 'B' : ''}${(object as THREE.SkinnedMesh).isSkinnedMesh ? 'S' : ''}${object.receiveShadow ? 'R' : ''}${extrasOf(object)}|${attributesOf(object)}|${material.toneMapped ? '' : 'plain'}|${skyNumber((material as THREE.MeshStandardMaterial).envMap)}|${this.lightsKey}`;
+    let known = this.programOf.get(material);
+    if (!known || known.version !== material.version) this.programOf.set(material, (known = { version: material.version, keys: new Map() }));
+    let key = known.keys.get(traits);
+    if (key === undefined) known.keys.set(traits, (key = this.compile(object, material, scene, camera)));
     return key ? (this.programs.get(key) ?? null) : null;
   }
 
@@ -667,7 +680,7 @@ export class Engine {
   private sceneKey(scene: THREE.Scene): string {
     const { gl } = this;
     const fog = scene.fog as (THREE.Fog & THREE.FogExp2) | null;
-    return `${fog ? (fog.isFogExp2 ? 'F2' : 'F') : ''}${scene.environment ? 'E' : ''}${gl.toneMapping},${gl.outputColorSpace},${gl.shadowMap.enabled ? gl.shadowMap.type : '-'}`;
+    return `${fog ? (fog.isFogExp2 ? 'F2' : 'F') : ''}E${skyNumber(scene.environment)},${gl.toneMapping},${gl.outputColorSpace},${gl.shadowMap.enabled ? gl.shadowMap.type : '-'}`;
   }
 
   /** Says once what a scene asks for and this engine doesn't draw. */
@@ -686,14 +699,7 @@ export class Engine {
       this.lacks('transmission (the object is left out)');
       return '';
     }
-    const mesh = object as THREE.Mesh;
-    const saved = mesh.material;
-    mesh.material = material;
-    try {
-      this.gl.compile(object, camera, scene);
-    } finally {
-      mesh.material = saved;
-    }
+    this.ask(object, material, scene, camera);
     const { currentProgram: prog } = this.gl.properties.get(material) as { currentProgram?: { cacheKey: string; vertexShader: WebGLShader; fragmentShader: WebGLShader } };
     if (!prog) return '';
     const line = (object as THREE.Line).isLine;
@@ -715,6 +721,22 @@ export class Engine {
       return '';
     }
   }
+
+  /** Has three choose the material's program for an object, and the environment map it reflects. */
+  private ask(object: THREE.Object3D, material: THREE.Material, scene: THREE.Scene, camera: THREE.Camera): void {
+    const mesh = object as THREE.Mesh;
+    const saved = mesh.material;
+    mesh.material = material;
+    try {
+      this.gl.compile(object, camera, scene);
+    } finally {
+      mesh.material = saved;
+    }
+    const sky = reflectedBy(material, scene);
+    this.asked.set(material, { sky: skyNumber(sky), version: sky?.isRenderTargetTexture ? sky.pmremVersion : 0, scene });
+  }
+  /** What a material reflected when three was last asked for it, and in which scene. */
+  private readonly asked = new WeakMap<THREE.Material, { sky: number; version: number; scene: THREE.Scene }>();
 
   private failedProgram(key: string, material: THREE.Material, error: unknown): void {
     this.failed.add(key);
@@ -787,33 +809,37 @@ export class Engine {
   private verticesOf(p: Program, mesh: THREE.Mesh): VertexSource[] {
     const lineStride = strideOf(mesh);
     const quad = lineStride !== 0 || (mesh as unknown as THREE.Points).isPoints;
+    const { index, attributes } = mesh.geometry;
+    const loop = (mesh as unknown as THREE.LineLoop).isLineLoop ? { from: 0, to: index?.count ?? attributes.position?.count ?? 0 } : null;
     return p.inputs.map((inp) => {
       const slot = new VertexSlot(inp.column, inp.integer);
-      return quad ? slot.resolve(this.resources, this.quadInputs.get(mesh.geometry, inp.name, lineStride), 'instance') : this.meshVertex(mesh as THREE.InstancedMesh, mesh.geometry, slot, inp);
+      return quad ? slot.resolve(this.resources, this.quadInputs.get(mesh.geometry, inp.name, lineStride, loop), 'instance') : this.meshVertex(mesh as THREE.InstancedMesh, mesh.geometry, slot, inp);
     });
   }
 
   /** The pipeline a draw takes (null: not there yet, asked for, and nobody waits for it: `rehearsing`). */
-  private pipeline(p: Program, filterable: boolean[], built: { layouts: GPUVertexBufferLayout[]; sig: string }, material: THREE.Material, mirrored: boolean, shadow: boolean): GPURenderPipeline | null {
+  private pipeline(p: Program, filterable: boolean[], built: { layouts: GPUVertexBufferLayout[]; sig: string }, material: THREE.Material, mirrored: boolean, shadow: boolean, flat: boolean): GPURenderPipeline | null {
     const key = pipelineKey(shadow, p.print, filterable.join(''), built.sig, material, mirrored);
-    return this.pipes.get(key, () => ({ vertex: p.wgsl.vertex, fragment: p.wgsl.fragment, entries: this.layoutEntries(p, filterable), ...this.shape(built.layouts, material, mirrored, shadow) }), !this.rehearsing);
+    return this.pipes.get(key, () => ({ vertex: p.wgsl.vertex, fragment: p.wgsl.fragment, entries: this.layoutEntries(p, filterable), ...this.shape(built.layouts, material, mirrored, shadow, flat) }), !this.rehearsing);
   }
 
-  private shape(buffers: GPUVertexBufferLayout[], material: THREE.Material, mirrored: boolean, shadow: boolean): PipelineShape {
+  /** `flat`: points and lines, which have no far side. */
+  private shape(buffers: GPUVertexBufferLayout[], material: THREE.Material, mirrored: boolean, shadow: boolean, flat: boolean): PipelineShape {
     const { side } = material;
     return {
       buffers,
       targets: shadow ? [] : [{ format: this.format, blend: blendOf(material), writeMask: material.colorWrite ? GPUColorWrite.ALL : 0 }],
       primitive: {
         topology: 'triangle-list',
-        cullMode: side === THREE.DoubleSide ? 'none' : side === THREE.BackSide ? 'front' : 'back',
+        cullMode: flat || side === THREE.DoubleSide ? 'none' : side === THREE.BackSide ? 'front' : 'back',
         // Front faces turn round where the object is mirrored, and in the (upside-down) shadow pass.
         frontFace: mirrored !== shadow ? 'cw' : 'ccw',
       },
       multisample: this.msaa && !shadow ? { count: 4, alphaToCoverageEnabled: material.alphaToCoverage } : undefined,
       depthStencil: {
         format: shadow ? SHADOW_FORMAT : DEPTH_FORMAT,
-        depthWriteEnabled: material.depthWrite,
+        // (WebGL writes no depth where it doesn't test it.)
+        depthWriteEnabled: material.depthWrite && material.depthTest,
         depthCompare: !material.depthTest ? 'always' : compareOf(material.depthFunc),
         depthBias: material.polygonOffset ? Math.round(material.polygonOffsetUnits) : 0,
         depthBiasSlopeScale: material.polygonOffset ? material.polygonOffsetFactor : 0,
@@ -827,8 +853,8 @@ export class Engine {
   frame(scene: THREE.Scene, camera: THREE.Camera): void {
     const { stats, device } = this;
     const { canvas } = this.options;
-    stats.draws = stats.calls = stats.triangles = stats.skipped = 0;
-    this.frameId++;
+    stats.draws = stats.calls = stats.bundles = stats.triangles = stats.skipped = 0;
+    this.frameId = ++counted.frames;
     this.budget = RECORDS_A_FRAME;
     this.store.begin();
     const { width: w, height: h } = canvas;
@@ -893,8 +919,10 @@ export class Engine {
     const list: THREE.Light[] = [];
     sceneIndex(scene).lights(camera.layers, list);
     if (list.some((l) => l.castShadow && (l as THREE.PointLight).isPointLight)) this.lacks("a PointLight's shadow");
+    if (list.some((l) => (l as { isSunLight?: boolean }).isSunLight)) this.lacks('SunLight');
     this.lights.setup(list);
     this.lights.setupView(list, camera);
+    this.spotMaps.value = this.lights.state.spotLightMap;
     const st = (this.lights.state as { hash?: Record<string, number> }).hash;
     const key = `${st ? Object.values(st).join(',') : list.length}|${this.sceneKey(scene)}`;
     // The very string of last time where it says the same: every draw compares it with the one it was made for.
@@ -907,6 +935,7 @@ export class Engine {
     this.casters = casters;
   }
   private readonly keyOfLights = new Map<string, string>();
+  private readonly spotMaps: Uniform = { value: undefined };
 
   /** Shadow maps for the lights that ask for one this frame. */
   private shadowPasses(enc: GPUCommandEncoder, scene: THREE.Scene, camera: THREE.Camera): void {
@@ -967,7 +996,14 @@ export class Engine {
     const replays: Replay[] | undefined = occlude ? [] : undefined;
     // What stands and is as it was comes straight out of its bundles.
     const quick = !shadow && !replays;
-    for (const d of solid) if (!(quick && d.still && this.stands(d, scene))) this.draw(pass, d, scene, camera, replays);
+    const show = (d: Draw): void => {
+      this.draw(pass, d, scene, camera, replays);
+      // (Of a thing drawn side by side the page hears once: before the first, after the last.)
+      if (d.whole !== d.material && d.material.side !== (shadow ? THREE.BackSide : THREE.FrontSide)) return;
+      if (shadow) d.object.onAfterShadow(this.gl, d.object as THREE.Scene, camera, camera, d.geometry, d.whole, d.group as unknown as THREE.Group);
+      else d.object.onAfterRender(this.gl, scene, camera, d.geometry, d.whole, d.group as unknown as THREE.Group);
+    };
+    for (const d of solid) if (!(quick && d.still && this.stands(d, scene, camera))) show(d);
     if (replays) {
       this.flush(pass);
       pass.end();
@@ -978,7 +1014,7 @@ export class Engine {
       this.resetBound();
       for (const r of replays) this.replay(pass, r);
     }
-    for (const d of blended) if (!(quick && d.still && this.stands(d, scene))) this.draw(pass, d, scene, camera);
+    for (const d of blended) if (!(quick && d.still && this.stands(d, scene, camera))) show(d);
     this.flush(pass);
     if (!shadow) scene.onAfterRender(this.gl, scene, camera, NOTHING, NOTHING, NOTHING);
     return pass;
@@ -1001,7 +1037,7 @@ export class Engine {
   }
 
   /** Hands over a draw's bundle, if it stands in this pass as it did in the last; else it has to be looked at (`draw`). */
-  private stands(d: Draw, scene: THREE.Scene): boolean {
+  private stands(d: Draw, scene: THREE.Scene, camera: THREE.Camera): boolean {
     const s = d.standing?.[this.kind.id] as Standing | undefined;
     if (!s || s.epoch !== this.epoch || s.lights !== this.lightsKey || s.due <= this.frameId) return false;
     if (s.moved !== moved.n) {
@@ -1014,28 +1050,26 @@ export class Engine {
     const many = d.object as THREE.InstancedMesh;
     if (many.isInstancedMesh && (many.count !== s.copies || many.instanceMatrix.version !== s.places || many.instanceColor !== s.colours || (s.colours !== null && s.colours.version !== s.tints))) return false;
     const { m } = s;
-    if (m.pass !== this.passId && !this.refresh(m, s.material, scene)) return false;
+    if (m.pass !== this.passId && !this.refresh(m, s.material, d.object, scene, camera)) return false;
     if (m.stamp !== s.stamp || m.at !== s.materialAt || m.frameAt !== s.frameAt) return false;
     this.pending.push(s.bundle);
-    this.stats.draws++;
-    this.stats.calls++;
-    this.stats.triangles += s.triangles;
+    this.count(s.calls, s.triangles);
     return true;
   }
 
   /** Notes a draw that came out of its bundle, if it is of something that stands. */
-  private keepStanding(d: Draw, bundle: GPURenderBundle, st: DrawState, m: MaterialState, triangles: number): void {
+  private keepStanding(d: Draw, bundle: GPURenderBundle, st: DrawState, m: MaterialState, calls: number, triangles: number): void {
     const { origin } = st;
     const { object, geometry, material } = d;
     // (A hook of the page's on an object may bring other values every time.)
-    if (!origin || origin.kept < 0 || !m.direct || m.at !== m.kept || (!d.gpu && object.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) || (geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry) return;
+    if (!origin || origin.kept < 0 || !m.direct || m.at !== m.kept || (!d.gpu && hooked(object, material)) || (geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry) return;
     // From here on a change to its corners or tables moves the count for all.
     st.shape!.also = st.tables.told.also = moved;
     const list = (d.standing ??= []) as (Standing | undefined)[];
     const had = list[this.kind.id];
     const many = (object as THREE.InstancedMesh).isInstancedMesh ? (object as THREE.InstancedMesh) : null;
     list[this.kind.id] = {
-      bundle, material, m, stamp: m.stamp, materialAt: m.at, frameAt: m.frameAt, origin, triangles,
+      bundle, material, m, stamp: m.stamp, materialAt: m.at, frameAt: m.frameAt, origin, calls, triangles,
       copies: many?.count ?? 0, places: many?.instanceMatrix.version ?? 0, colours: many?.instanceColor ?? null, tints: many?.instanceColor?.version ?? 0,
       lights: this.lightsKey, epoch: this.epoch, moved: moved.n, shape: st.shape!, shaped: st.shaped, tables: st.tables.told, tabled: st.tables.heard,
       version: st.materialVersion, from: geometry.drawRange.start, most: geometry.drawRange.count,
@@ -1074,22 +1108,24 @@ export class Engine {
     if (block.still) {
       const d = draws[0];
       if (d && d.known > this.frameId && d.knownAt === moved.n && d.material === mats && d.geometry === geometry) {
-        if (d.material.visible) this.sameRow(mesh, d);
+        if (d.material.visible) this.sameRow(mesh, d, block.grouped ? block.within[at]! : null);
         return;
       }
     }
     const gpu = (kind & BATCHED) !== 0 && this.batches.handles(mesh as unknown as THREE.BatchedMesh);
+    const group = block.grouped ? block.within[at]! : null;
     if (Array.isArray(mats)) {
       for (const g of geometry.groups) {
         const m = mats[g.materialIndex ?? 0];
-        if (m && m.visible) for (const side of sidesOf(m)) this.row(mesh, drawOf(draws, mesh, geometry, side, g), gpu, block.still);
+        if (m && m.visible) for (const side of sidesOf(m)) this.row(mesh, drawOf(draws, mesh, geometry, side, g), gpu, block.still, group, kind);
       }
-    } else if (mats && mats.visible) for (const side of sidesOf(mats)) this.row(mesh, drawOf(draws, mesh, geometry, side, null), gpu, block.still);
+    } else if (mats && mats.visible) for (const side of sidesOf(mats)) this.row(mesh, drawOf(draws, mesh, geometry, side, null), gpu, block.still, group, kind);
   };
 
   /** The row of something that stands, as it was; only what a page does switch over on such things is asked for. */
-  private sameRow(mesh: THREE.Mesh, d: Draw): void {
+  private sameRow(mesh: THREE.Mesh, d: Draw, group: THREE.Object3D | null): void {
     d.renderOrder = mesh.renderOrder;
+    d.groupOrder = group?.renderOrder ?? 0;
     const s = this.stock;
     const i = s.add(d, d.layers, mesh.castShadow);
     const { at } = s;
@@ -1115,21 +1151,26 @@ export class Engine {
     d.knownAt = moved.n;
   }
 
-  private row(mesh: THREE.Mesh, d: Draw, gpu: boolean, still: boolean): void {
+  private row(mesh: THREE.Mesh, d: Draw, gpu: boolean, still: boolean, group: THREE.Object3D | null, kind: number): void {
     const { mask } = mesh.layers;
     d.renderOrder = mesh.renderOrder;
+    d.groupOrder = group?.renderOrder ?? 0;
     d.gpu = gpu;
     d.still = still;
     const s = this.stock;
-    const i = s.add(d, mask, mesh.castShadow);
+    const sprite = (kind & SPRITE) !== 0;
+    const i = s.add(d, mask, mesh.castShadow && !sprite);
     const { at } = s;
     // (The card looks at a batch's instances one by one; whether any is in view at all is not worth working out here.)
-    if (gpu || !mesh.frustumCulled || !this.ball(mesh, at, i)) at[i + 3] = -Infinity;
+    const round = !gpu && (sprite ? spriteBall(mesh as unknown as THREE.Sprite, at, i) : this.ball(mesh, at, i));
+    // Sorted by the middle of its ball, as with three: the corners of a thing may lie far from where it stands. Sprites by their place.
     const e = mesh.matrixWorld.elements;
-    at[i + 4] = e[12]!;
-    at[i + 5] = e[13]!;
-    at[i + 6] = e[14]!;
-    at[i + 7] = e[15]!;
+    const middle = round && !sprite;
+    at[i + 4] = middle ? at[i]! : e[12]!;
+    at[i + 5] = middle ? at[i + 1]! : e[13]!;
+    at[i + 6] = middle ? at[i + 2]! : e[14]!;
+    at[i + 7] = middle ? 1 : e[15]!;
+    if (!round || !mesh.frustumCulled) at[i + 3] = -Infinity;
     if (still && !d.group) this.keepRow(d, mask, at, i);
   }
 
@@ -1390,7 +1431,7 @@ export class Engine {
     if (!list) this.kind.materials.set(material, (list = []));
     let m = list.find((x) => x.program === p);
     if (!m) {
-      m = { ...bound(), program: p, uniforms: {}, direct: null, writer: NO_WRITER, frame: null, kept: -1, at: 0, frameAt: 0, pass: -1, stamp: 0, epoch: -1, told: { n: 0 }, heard: 0, casters: 0, sky: undefined, holders: [], held: [], settled: false, turn: this.turns++, props: null, air: -1 };
+      m = { ...bound(), program: p, uniforms: {}, direct: null, writer: NO_WRITER, frame: null, kept: -1, at: 0, frameAt: 0, pass: -1, stamp: 0, epoch: -1, told: { n: 0 }, heard: 0, casters: 0, sky: undefined, holders: [], held: [], settled: false, turn: this.turns++, laid: -1, props: null, air: -1 };
       m.seen = p.bindings.map(unseen);
       // (Shaders of the page's own mostly have numbers that are others in every frame.)
       m.kept = this.keep(m, p.blocks[1].size, (material as THREE.ShaderMaterial).isShaderMaterial === true);
@@ -1403,10 +1444,15 @@ export class Engine {
   private turns = 0;
 
   /** Brings a material up to this pass: its values as three refreshes them before a draw, and its textures. */
-  private refresh(m: MaterialState, material: THREE.Material, scene: THREE.Scene): boolean {
+  private refresh(m: MaterialState, material: THREE.Material, object: THREE.Object3D, scene: THREE.Scene, camera: THREE.Camera): boolean {
+    // three looks what a material reflects at every draw, and keeps that with the material, whatever scene it was last asked for.
+    const sky = reflectedBy(material, scene);
+    const asked = this.asked.get(material);
+    if (!asked || asked.sky !== skyNumber(sky) || asked.version !== (sky?.isRenderTargetTexture ? sky.pmremVersion : 0) || (sky && asked.scene !== scene)) this.ask(object, material, scene, camera);
     const due = (this.frameId + m.turn) % CHECK === 0;
     if (m.settled && !due && m.pass !== this.passId) return this.again(m, scene);
     const p = m.program;
+    m.laid = this.laid(material);
     const props = this.gl.properties.get(material) as { uniforms?: Record<string, Uniform> } & Reflected;
     const { uniforms } = props;
     if (!uniforms) {
@@ -1453,6 +1499,43 @@ export class Engine {
       unsettle(material);
     } else if (!m.settled && due) m.settled = !!m.direct && at === m.kept && settled(material);
     return true;
+  }
+
+  private readonly lays = new WeakMap<THREE.Material, { frame: number; n: number; flags: number; numbers: Float64Array }>();
+
+  /**
+   * A number for how a material is laid on the picture: what three hands to WebGL at every draw, without waiting for
+   * `needsUpdate`, and WebGPU has in the pipeline. It is another one when any of it is (WebGLState.setMaterial; the side is the
+   * draw's to ask, shadow maps share a material between the sides). Looked at once a frame.
+   */
+  private laid(m: THREE.Material): number {
+    let l = this.lays.get(m);
+    if (!l) this.lays.set(m, (l = { frame: -1, n: -1, flags: -1, numbers: new Float64Array(8) }));
+    if (l.frame === this.frameId) return l.n;
+    l.frame = this.frameId;
+    const flags = (m.transparent ? 1 : 0) | (m.depthTest ? 2 : 0) | (m.depthWrite ? 4 : 0) | (m.colorWrite ? 8 : 0) | (m.polygonOffset ? 16 : 0) | (m.alphaToCoverage ? 32 : 0) | (m.premultipliedAlpha ? 64 : 0) | (m.blending << 7) | (m.depthFunc << 11);
+    let other = flags !== l.flags;
+    l.flags = flags;
+    const { numbers } = l;
+    const same = (k: number, v: number): void => {
+      if (numbers[k] === v) return;
+      numbers[k] = v;
+      other = true;
+    };
+    if (m.polygonOffset) {
+      same(0, m.polygonOffsetFactor);
+      same(1, m.polygonOffsetUnits);
+    }
+    if (m.blending === THREE.CustomBlending) {
+      same(2, m.blendSrc);
+      same(3, m.blendDst);
+      same(4, m.blendEquation);
+      same(5, m.blendSrcAlpha ?? -1);
+      same(6, m.blendDstAlpha ?? -1);
+      same(7, m.blendEquationAlpha ?? -1);
+    }
+    if (other) l.n = ++counted.lays;
+    return l.n;
   }
 
   /** The same for a material that is as it was: what follows the scene and the pass, and what patches brought. */
@@ -1523,7 +1606,8 @@ export class Engine {
           from = this.dfg ??= getDFGLUT() as THREE.Texture;
           break;
         default: {
-          const uniform = (seen.uniform ??= uniforms[b.name]);
+          // (Of the pictures spot lights shine through, three's record has those of the time it was made.)
+          const uniform = (seen.uniform ??= b.name === 'spotLightMap' ? this.spotMaps : uniforms[b.name]);
           from = uniform?.value;
           if (uniform) {
             holders.push(uniform);
@@ -1738,18 +1822,23 @@ export class Engine {
    * frame's, and only what differs is worked out again.
    */
   private draw(pass: GPURenderPassEncoder, d: Draw, scene: THREE.Scene, camera: THREE.Camera, replays?: Replay[]): void {
-    const { object, geometry, group, gpu, material: source } = d;
+    const { object, geometry, group, gpu, material: source, whole } = d;
     const { shadow, id: slot } = this.kind;
-    const whole = shadow ? wholeOf(source) : source;
     // (Both sides of a thing throw one shadow.)
-    if (whole !== source && source.side === THREE.FrontSide) return;
+    if (shadow && whole !== source && source.side === THREE.FrontSide) return;
     const material = shadow ? this.shadowMaterial(object, whole) : source;
     if (!material.visible) return;
     const batched = (object as THREE.BatchedMesh).isBatchedMesh ? (object as THREE.BatchedMesh) : null;
     // three's hooks: BatchedMesh works out its draw list for this camera there, which the card does for those it culls.
-    if (!gpu) {
+    const first = whole === source || source.side === THREE.BackSide;
+    if (!gpu && first) {
       if (shadow) (object as unknown as { onBeforeShadow?: (...a: unknown[]) => void }).onBeforeShadow?.(this.gl, object, camera, camera, geometry, material, group);
-      else object.onBeforeRender(this.gl, scene, camera, geometry, material, group as unknown as THREE.Group);
+      else object.onBeforeRender(this.gl, scene, camera, geometry, whole, group as unknown as THREE.Group);
+    }
+    if (!shadow && first && material.onBeforeRender !== NO_HOOK) {
+      object.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, object.matrixWorld);
+      object.normalMatrix.getNormalMatrix(object.modelViewMatrix);
+      material.onBeforeRender(this.gl, scene, camera, geometry, object, group as unknown as THREE.Group);
     }
 
     const start0 = group ? group.start : -1;
@@ -1757,13 +1846,23 @@ export class Engine {
     let st = kept[slot];
     if (!st || st.material !== material || st.start !== start0) st = kept[slot] = this.stateOf(object, material, start0);
     const inst = object as THREE.InstancedMesh;
-    const hasColor = !!inst.instanceColor;
-    if (!st.program || st.materialVersion !== material.version || st.lightsKey !== this.lightsKey || st.receive !== object.receiveShadow || st.color !== hasColor || (st.geometry !== null && st.geometry !== geometry)) {
+    const shape = st.geometry === geometry ? st.shape! : geometryStamp(geometry);
+    if (shape.looked !== this.frameId) lookAtShape(geometry, shape, this.frameId);
+    const extras = batched || inst.isInstancedMesh || inst.morphTargetInfluences ? extrasOf(object) : 0;
+    const { envMap } = material as THREE.MeshStandardMaterial;
+    const sky = envMap ? skyNumber(envMap) : 0;
+    let other = !st.program || st.materialVersion !== material.version || st.lightsKey !== this.lightsKey || st.receive !== object.receiveShadow || st.extras !== extras || st.toneMapped !== material.toneMapped || st.sky !== sky;
+    // (Whether its shape has what the program was chosen for is only asked when something about it is another.)
+    if (!other && (st.geometry !== geometry || shape.n !== st.shaped)) other = attributesOf(object) !== st.made;
+    if (other) {
       st.program = this.program(object, material, scene, camera);
       st.materialVersion = material.version;
       st.lightsKey = this.lightsKey;
       st.receive = object.receiveShadow;
-      st.color = hasColor;
+      st.extras = extras;
+      st.made = attributesOf(object);
+      st.toneMapped = material.toneMapped;
+      st.sky = sky;
       st.pipe = null;
       st.set = null;
       st.sets.length = st.seen.length = st.views.length = st.filterable.length = st.vsrc.length = st.records.length = 0;
@@ -1791,7 +1890,7 @@ export class Engine {
       return;
     }
     const m = st.shared!;
-    if ((m.pass !== this.passId || (material as THREE.ShaderMaterial).uniformsNeedUpdate) && !this.refresh(m, material, scene)) {
+    if ((m.pass !== this.passId || (material as THREE.ShaderMaterial).uniformsNeedUpdate) && !this.refresh(m, material, object, scene, camera)) {
       // (three had let go of it: this draw asks for its program again, too.)
       if (!this.programOf.has(material)) st.program = null;
       return;
@@ -1810,56 +1909,62 @@ export class Engine {
 
     // Vertex inputs (uploaded when their attributes change); the layout and pipeline when they do.
     const lineStride = strideOf(object);
-    const quad = lineStride !== 0 || (object as unknown as THREE.Points).isPoints;
+    const quad = lineStride !== 0 || (object as unknown as THREE.Points).isPoints === true;
+    const same = this.sameInputs(st, inst, geometry);
+    if (!same) this.noteInputs(st, inst, geometry, shape, lineStride !== 0);
+    const range = geometry.drawRange;
+    const start = Math.max(0, range.start, group?.start ?? 0);
+    const end = Math.min(st.total, range.start + range.count, group ? group.start + group.count : Infinity);
+    const loop = quad && (object as THREE.LineLoop).isLineLoop ? { from: start, to: end } : null;
     const vs = st.vsrc;
     let vchanged = false;
-    if (quad || !this.sameInputs(st, inst, geometry)) {
-      if (!quad) this.noteInputs(st, inst, geometry);
+    // (Points and lines are gathered from what their shape has: that looks for itself what has changed.)
+    if (quad || !same) {
       for (let i = 0; i < p.inputs.length; i++) {
         const inp = p.inputs[i]!;
         const slot = st.vertices[i]!;
-        const src = quad ? slot.resolve(this.resources, this.quadInputs.get(geometry, inp.name, lineStride), 'instance') : this.meshVertex(inst, geometry, slot, inp);
+        const src = quad ? slot.resolve(this.resources, this.quadInputs.get(geometry, inp.name, lineStride, loop), 'instance') : this.meshVertex(inst, geometry, slot, inp);
         const prev = vs[i];
         if (src === prev) continue;
         vs[i] = src;
         if (!prev || src.buffer !== prev.buffer || src.offset !== prev.offset || src.stride !== prev.stride || src.format !== prev.format || src.step !== prev.step) vchanged = true;
       }
       st.index = this.resources.index(geometry);
-      st.total = geometry.index?.count ?? geometry.getAttribute('position')?.count ?? 0;
     }
-    const mirrored = st.flipped;
-    if (!st.pipe || vchanged || mirrored !== st.mirrored) {
+    const mirrored = st.flipped && (object as THREE.Mesh).isMesh === true;
+    if (!st.pipe || vchanged || mirrored !== st.mirrored || m.laid !== st.laid || material.side !== st.side) {
       const built = this.vertexLayout(p, vs);
       if (!built) {
         st.pipe = null;
         this.stats.skipped++;
         return;
       }
-      st.vsets = built.sets;
+      if (!st.pipe || vchanged) st.vsets = built.sets;
       st.mirrored = mirrored;
-      st.pipe = this.pipeline(p, set.filterable, built, material, mirrored, shadow);
+      st.laid = m.laid;
+      st.side = material.side;
+      st.pipe = this.pipeline(p, set.filterable, built, material, mirrored, shadow, quad);
       if (!st.pipe) {
         this.stats.skipped++;
         return;
       }
     }
-    const { index, total } = st;
+    const { index } = st;
 
     // The call(s).
-    const range = geometry.drawRange;
-    const start = Math.max(0, range.start, group?.start ?? 0);
-    const end = Math.min(total, range.start + range.count, group ? group.start + group.count : Infinity);
+    if (end === Infinity) return;
     if (quad) {
-      const count = lineStride === 2 ? Math.floor((end - start) / 2) : end - start - lineStride;
+      // (Two corners and more make a line, closed or not.)
+      const count = lineStride === 2 ? Math.floor((end - start) / 2) : loop ? (end - start > 1 ? end - start : 0) : end - start - lineStride;
       if (count <= 0) return;
-      this.issue(pass, st, set, m, objAt, material, DRAW_QUADS, count, 1, lineStride === 2 ? Math.floor(start / 2) : start, null, null);
+      this.issue(pass, st, set, m, objAt, material, DRAW_QUADS, count, 1, loop ? 0 : lineStride === 2 ? Math.floor(start / 2) : start, null, null);
       this.count(1, count * 2);
       return;
     }
     if (gpu) {
       const at = this.batches.placeOf(batched!, shadow)!;
       const bundle = this.issue(pass, st, set, m, objAt, material, DRAW_BATCH, at.count, 0, 0, at.source, batched);
-      if (bundle && d.still && !shadow) this.keepStanding(d, bundle, st, m, 0);
+      if (bundle && d.still && !shadow) this.keepStanding(d, bundle, st, m, at.count, 0);
       if (replays && index) replays.push({ pipe: st.pipe, group: set.group, offsets: Uint32Array.of(m.frameAt, m.at, objAt), vsets: st.vsets, index, mesh: batched! });
       this.count(at.count, 0);
       return;
@@ -1870,12 +1975,11 @@ export class Engine {
       this.count(calls, entries / 3);
       return;
     }
-    const instances = inst.isInstancedMesh ? inst.count : ((geometry as THREE.InstancedBufferGeometry).instanceCount ?? 1);
-    if (instances <= 0 || end <= start) return;
-    const copies = Number.isFinite(instances) ? instances : 1;
+    const copies = inst.isInstancedMesh ? inst.count : (geometry as THREE.InstancedBufferGeometry).isInstancedBufferGeometry ? copiesOf(geometry as THREE.InstancedBufferGeometry) : 1;
+    if (copies <= 0 || end <= start) return;
     const bundle = this.issue(pass, st, set, m, objAt, material, index ? DRAW_INDEXED : DRAW, end - start, copies, start, null, null);
     const triangles = ((end - start) / 3) * copies;
-    if (bundle && d.still && !shadow) this.keepStanding(d, bundle, st, m, triangles);
+    if (bundle && d.still && !shadow) this.keepStanding(d, bundle, st, m, 1, triangles);
     this.count(1, triangles);
   }
 
@@ -1894,13 +1998,14 @@ export class Engine {
   }
 
   /** Before they are resolved: what `sameInputs` compares. */
-  private noteInputs(st: DrawState, inst: THREE.InstancedMesh, geometry: THREE.BufferGeometry): void {
-    const shape = (st.shape = geometryStamp(geometry));
+  private noteInputs(st: DrawState, inst: THREE.InstancedMesh, geometry: THREE.BufferGeometry, shape: Shape, line: boolean): void {
+    st.shape = shape;
     st.geometry = geometry;
+    st.total = geometry.index?.count ?? geometry.attributes.position?.count ?? Infinity;
     st.shaped = shape.n;
-    const { attributes } = geometry;
-    for (const name in attributes) watchAttribute(attributes[name], shape);
-    watchAttribute(geometry.index, shape);
+    // (Those the program reads, there or not: of a line each is read at both ends, `engineStart_position`.)
+    for (const { name, column } of st.program!.inputs) if (column < 0 && name !== 'instanceColor') watchAttribute(geometry, line ? name.replace(/^engine(Start|End)_/, '') : name, shape);
+    watchAttribute(geometry, null, shape);
     if (!inst.isInstancedMesh) return;
     st.places = inst.instanceMatrix;
     st.placesVersion = inst.instanceMatrix.version;
@@ -1919,7 +2024,7 @@ export class Engine {
     const index = call !== DRAW_QUADS && st.index ? st.index.buffer : null;
     const indexAt = index ? (st.index!.offset ?? 0) : 0;
     // A constant blend factor is set on the pass, never in a bundle.
-    if (!constantBlend(material)) {
+    if (!constantOf(material)) {
       let r: Recorded | undefined;
       for (let i = 0; i < records.length; i++) {
         const x = records[i]!;
@@ -1966,6 +2071,7 @@ export class Engine {
   private flush(pass: GPURenderPassEncoder): void {
     if (!this.pending.length) return;
     pass.executeBundles(this.pending);
+    this.stats.bundles += this.pending.length;
     this.pending.length = 0;
     this.resetBound();
   }
@@ -1978,7 +2084,8 @@ export class Engine {
       pass.setPipeline(st.pipe!);
       bd.pipe = st.pipe;
     }
-    if (constantBlend(material)) pass.setBlendConstant({ r: 0, g: 0, b: 0, a: material.blendAlpha });
+    const constant = constantOf(material);
+    if (constant) pass.setBlendConstant(constant);
     const { offsets } = bd;
     if (bd.group !== set.group || offsets[0] !== m.frameAt || offsets[1] !== m.at || offsets[2] !== objectAt) {
       offsets[0] = m.frameAt;
@@ -2047,7 +2154,7 @@ export class Engine {
 const NOTHING = null as never;
 const NO_WRITER = new BlockWriter([], {});
 /** Over all engines: what a scene keeps for its draws (`Draw`) goes by these numbers, and more than one may draw it. */
-const counted = { kinds: 0, passes: 0, skies: 0 };
+const counted = { frames: 0, kinds: 0, passes: 0, skies: 0, lays: 0 };
 /** The rows of what stands, eight numbers each (`Draw.place`), as they were worked out last; of all engines, as the draws are. */
 const standingRows = { rows: new Float64Array(ROW * 1024), taken: 0 };
 
@@ -2086,12 +2193,70 @@ function attributesOf(o: THREE.Object3D): string {
   const a = (o as THREE.Mesh).geometry?.attributes;
   const m = (o as THREE.Mesh).geometry?.morphAttributes;
   const morphs = m && (m.position ?? m.normal ?? m.color)?.length;
-  return a ? `${a.color ? a.color.itemSize : ''}${a.tangent ? 't' : ''}${a.normal ? 'n' : ''}${morphs ? `m${morphs}${m.position ? 'p' : ''}${m.normal ? 'n' : ''}${m.color ? 'c' : ''}` : ''}` : '';
+  return a ? `${a.color ? a.color.itemSize : ''}${a.tangent ? 't' : ''}${a.normal ? 'n' : ''}${a.uv ? 'u' : ''}${morphs ? `m${morphs}${m.position ? 'p' : ''}${m.normal ? 'n' : ''}${m.color ? 'c' : ''}` : ''}` : '';
 }
 
-/** Blends with a factor that is set on the pass. */
-function constantBlend(m: THREE.Material): boolean {
-  return m.blending === THREE.CustomBlending && m.blendSrcAlpha === THREE.ConstantAlphaFactor;
+/**
+ * The constant a material blends with, which is set on the pass (null: it has none). WebGPU has one factor for both of WebGL's
+ * kinds: where the constant's alpha weighs the colours, it stands in all four.
+ */
+function constantOf(m: THREE.Material): GPUColorDict | null {
+  if (m.blending !== THREE.CustomBlending) return null;
+  const has = (...kinds: number[]): boolean => kinds.includes(m.blendSrc) || kinds.includes(m.blendDst) || kinds.includes(m.blendSrcAlpha ?? -1) || kinds.includes(m.blendDstAlpha ?? -1);
+  const byAlpha = has(THREE.ConstantAlphaFactor, THREE.OneMinusConstantAlphaFactor);
+  if (!byAlpha && !has(THREE.ConstantColorFactor, THREE.OneMinusConstantColorFactor)) return null;
+  const { r, g, b } = m.blendColor;
+  const a = m.blendAlpha;
+  return byAlpha ? { r: a, g: a, b: a, a } : { r, g, b, a };
+}
+
+const base = THREE.Object3D.prototype;
+const NO_HOOK = THREE.Material.prototype.onBeforeRender;
+/** Whether the page has a word in every draw of it. */
+const hooked = (o: THREE.Object3D, m: THREE.Material): boolean => o.onBeforeRender !== base.onBeforeRender || o.onAfterRender !== base.onAfterRender || m.onBeforeRender !== NO_HOOK;
+
+/** What an object has that three chooses another program for, there or not: colours of its instances, morph targets of theirs or its own. */
+function extrasOf(o: THREE.Object3D): number {
+  const inst = o as THREE.InstancedMesh;
+  const colours = inst.isInstancedMesh ? inst.instanceColor : (o as unknown as { _colorsTexture?: unknown })._colorsTexture;
+  return (colours ? 1 : 0) | (inst.morphTexture ? 2 : 0) | ((inst.morphTargetInfluences?.length ?? 0) << 2);
+}
+
+/** What a material reflects, as three has it: its own environment map, or the scene's. */
+function reflectedBy(material: THREE.Material, scene: THREE.Scene): THREE.Texture | null {
+  const m = material as THREE.MeshStandardMaterial & THREE.MeshLambertMaterial & THREE.MeshPhongMaterial;
+  return m.envMap ?? (m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial ? scene.environment : null);
+}
+
+/** A number for an environment map; 0: there is none, or its picture hasn't come yet (three looks again at every draw). */
+function skyNumber(t: THREE.Texture | null | undefined): number {
+  if (!t) return 0;
+  const image = t.image as { height?: number } | unknown[] | null | undefined;
+  const there = t.isRenderTargetTexture || (Array.isArray(image) ? image.length === 6 && image.every((x) => x !== undefined) : !!image?.height);
+  return there ? t.id + 1 : 0;
+}
+
+/** The ball round a sprite, into four numbers of `out` (the radius with a minus), as three has it: its centre may lie beside it. */
+function spriteBall(o: THREE.Sprite, out: Float64Array, i: number): boolean {
+  const e = o.matrixWorld.elements;
+  out[i] = e[12]!;
+  out[i + 1] = e[13]!;
+  out[i + 2] = e[14]!;
+  out[i + 3] = -(Math.SQRT1_2 + Math.hypot(o.center.x - 0.5, o.center.y - 0.5)) * o.matrixWorld.getMaxScaleOnAxis();
+  return true;
+}
+
+/** How often an instanced geometry is drawn: as often as it says, and no more than its attributes have entries for (WebGL makes nought of no number). */
+function copiesOf(g: THREE.InstancedBufferGeometry): number {
+  let most = Infinity;
+  for (const name in g.attributes) {
+    const a = g.attributes[name]!;
+    const data = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a;
+    const { meshPerAttribute } = data as THREE.InstancedBufferAttribute;
+    if (stepOf(a) === 'instance') most = Math.min(most, (meshPerAttribute ?? 1) * data.count);
+  }
+  const copies = Math.min(g.instanceCount, most);
+  return Number.isFinite(copies) ? copies : 0;
 }
 
 function objectLayout(members: BlockMember[]): ObjectLayout {
@@ -2179,7 +2344,7 @@ function blendOf(m: THREE.Material): GPUBlendState | undefined {
     case THREE.SubtractiveBlending:
       return { color: { srcFactor: 'zero', dstFactor: 'one-minus-src', operation: 'add' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
     case THREE.MultiplyBlending:
-      return { color: { srcFactor: 'dst', dstFactor: 'zero' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
+      return { color: { srcFactor: 'dst', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'zero', dstFactor: 'one' } };
     default:
       return {
         color: { srcFactor: factorOf(m.blendSrc), dstFactor: factorOf(m.blendDst), operation: opOf(m.blendEquation) },
@@ -2190,7 +2355,10 @@ function blendOf(m: THREE.Material): GPUBlendState | undefined {
 
 const FACTORS: Record<number, GPUBlendFactor> = {
   [THREE.ZeroFactor]: 'zero',
+  [THREE.ConstantColorFactor]: 'constant',
+  [THREE.OneMinusConstantColorFactor]: 'one-minus-constant',
   [THREE.ConstantAlphaFactor]: 'constant',
+  [THREE.OneMinusConstantAlphaFactor]: 'one-minus-constant',
   [THREE.OneFactor]: 'one',
   [THREE.SrcColorFactor]: 'src',
   [THREE.OneMinusSrcColorFactor]: 'one-minus-src',

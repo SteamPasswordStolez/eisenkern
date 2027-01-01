@@ -12,9 +12,10 @@
     "noUnusedLocals": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true,
     "paths": { "eisenkern": ["./src/index.ts"] }
   },
-  "include": ["src", "example"]
+  "include": ["src", "example", "test"]
 }

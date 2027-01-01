@@ -474,7 +474,8 @@ export function programGlsl(vertPre: string, fragPre: string, line = false): { v
 }
 
 /** WebGL points become two triangles per instance. The original vertex shader still
- * computes size in pixels and clip-space centre. Point coordinates start at the top left. */
+ * computes size in pixels and clip-space centre. Point coordinates start at the top left. A point whose
+ * centre lies beside the screen shows as far as it reaches in, as in WebGL. */
 function pointQuad(vertex: string, fragment: string): [string, string] {
   if (!/\bgl_PointSize\b/.test(vertex)) return [vertex, fragment];
   const source = vertex.replace(/\bgl_PointSize\b/g, 'enginePointSize').replace(/\bvoid\s+main\s*\(\s*\)/, 'void pointMain()');
@@ -489,11 +490,7 @@ void main() {
   vec2 corner = vec2(i == 1 || i == 3 || i == 4 ? 1.0 : -1.0,
                      i == 2 || i == 4 || i == 5 ? 1.0 : -1.0);
   enginePointCoord = vec2(0.5) + corner * vec2(0.5, -0.5);
-  if (abs(gl_Position.x) > gl_Position.w || abs(gl_Position.y) > gl_Position.w) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-  } else {
-    gl_Position.xy += corner * max(enginePointSize, 1.0) * gl_Position.w / engineViewport;
-  }
+  gl_Position.xy += corner * max(enginePointSize, 1.0) * gl_Position.w / engineViewport;
 }`;
   return [v, 'in vec2 enginePointCoord;\n' + fragment.replace(/\bgl_PointCoord\b/g, 'enginePointCoord')];
 }

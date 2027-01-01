@@ -1,14 +1,19 @@
 import type * as THREE from 'three';
+import { wholeOf } from './sides';
 
 /** A thing to draw: one for each object, geometry, material and group, the same one in every pass and frame. */
 export interface Draw {
   object: THREE.Object3D;
   geometry: THREE.BufferGeometry;
   material: THREE.Material;
+  /** The material as the page has it (sides.ts). */
+  whole: THREE.Material;
   group: { start: number; count: number; materialIndex?: number } | null;
   /** As the pass at hand sees it. */
   z: number;
   renderOrder: number;
+  /** The `renderOrder` of the THREE.Group it is in. */
+  groupOrder: number;
   /** A batch culled on the GPU. */
   gpu: boolean;
   /** Its place in the scene's order in this frame: which of two goes first where the rest is the same. */
@@ -30,7 +35,7 @@ export interface Draw {
 
 /** (Every one with all of its fields from the start: one kind of object to the browser's compiler, hundreds are asked in every frame.) */
 export const drawing = (object: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, group: Draw['group'], states: unknown[] | null = null): Draw =>
-  ({ object, geometry, material, group, z: 0, renderOrder: 0, gpu: false, turn: 0, seen: 0, still: false, states, standing: null, known: 0, knownAt: 0, place: -1, layers: 0 });
+  ({ object, geometry, material, whole: wholeOf(material), group, z: 0, renderOrder: 0, groupOrder: 0, gpu: false, turn: 0, seen: 0, still: false, states, standing: null, known: 0, knownAt: 0, place: -1, layers: 0 });
 
 /** Numbers a row of `Stock.at`. */
 export const ROW = 8;
@@ -49,7 +54,7 @@ export class Stock {
   /** The object's layers, and whether it casts a shadow. */
   layers = new Int32Array(256);
   casts = new Uint8Array(256);
-  /** A ball round it (x, y, z, and minus its radius; minus infinity: never out of view), then its own place (x, y, z, 1). */
+  /** A ball round it (x, y, z, and minus its radius; minus infinity: never out of view), then the place it is sorted by (x, y, z, 1). */
   at = new Float64Array(256 * ROW);
 
   begin(frame: number): void {

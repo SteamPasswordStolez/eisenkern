@@ -25,9 +25,10 @@ const OWN_WAY = 4;
 const STEPS = 8;
 /** One of those children: looked after though hidden, the renderer switches them while drawing. */
 const LEVEL = 16;
-/** A BatchedMesh. */
+/** A BatchedMesh, a sprite. */
 export const BATCHED = 32;
-/** Its matrices aren't made in three's plain way (a pivot, a class of its own): asked of itself. */
+export const SPRITE = 128;
+/** Its matrices aren't made in three's plain way (a class of its own): asked of itself. */
 const ODD = 64;
 
 const base = THREE.Object3D.prototype;
@@ -42,7 +43,8 @@ function kindOf(o: THREE.Object3D): number {
     (o.updateMatrixWorld !== baseWorld ? OWN_WAY : 0) |
     ((o as THREE.LOD).isLOD ? STEPS : 0) |
     ((o as THREE.BatchedMesh).isBatchedMesh ? BATCHED : 0) |
-    (o.updateMatrix !== baseLocal || !o.matrixWorldAutoUpdate || (o as { pivot?: unknown }).pivot ? ODD : 0)
+    (r.isSprite ? SPRITE : 0) |
+    (o.updateMatrix !== baseLocal ? ODD : 0)
   );
 }
 
@@ -74,6 +76,9 @@ export class Block {
   /** Only what is drawn, and what stands above it. `kept`: whatever a renderer keeps for it (it stays when the block is laid out again). */
   readonly things: THREE.Object3D[] = [];
   readonly kept: unknown[] = [];
+  /** The nearest THREE.Group above each of those: its `renderOrder` comes before their own, as with three. `grouped`: there is any. */
+  readonly within: (THREE.Object3D | null)[] = [];
+  grouped = false;
   private past = new Int32Array(0);
   private what = new Uint8Array(0);
   /** Its lights, each with all that has to show for it to shine. */
@@ -87,7 +92,7 @@ export class Block {
     this.fresh = true;
     const had = new Map<THREE.Object3D, unknown>();
     this.things.forEach((o, i) => this.kept[i] !== undefined && had.set(o, this.kept[i]));
-    for (const row of [this.nodes, this.spot, this.turn, this.size, this.local, this.world, this.things, this.kept, this.lamps]) row.length = 0;
+    for (const row of [this.nodes, this.spot, this.turn, this.size, this.local, this.world, this.things, this.kept, this.within, this.lamps]) row.length = 0;
     const end: number[] = [];
     const up: number[] = [];
     const kind: number[] = [];
@@ -95,7 +100,7 @@ export class Block {
     const what: number[] = [];
     const above: THREE.Object3D[] = [];
     /** Returns whether anything is drawn there. */
-    const take = (o: THREE.Object3D, parent: number, level: number): boolean => {
+    const take = (o: THREE.Object3D, parent: number, level: number, within: THREE.Object3D | null): boolean => {
       const i = this.nodes.length;
       const k = kindOf(o) | level;
       this.nodes.push(o);
@@ -110,19 +115,22 @@ export class Block {
       if (k & LAMP) this.lamps.push({ light: o as THREE.Light, under: above.slice() });
       const t = this.things.length;
       this.things.push(o);
+      this.within.push(within);
       what.push(k);
       past.push(0);
       let any = (k & (DRAWN | STEPS)) !== 0;
       above.push(o);
-      for (const c of o.children) any = take(c, i, k & STEPS ? LEVEL : 0) || any;
+      const group = (o as THREE.Group).isGroup ? o : within;
+      for (const c of o.children) any = take(c, i, k & STEPS ? LEVEL : 0, group) || any;
       above.pop();
       end[i] = this.nodes.length;
       if (any) past[t] = this.things.length;
       // Nothing under it either: whatever was put down since is gone too.
-      else this.things.length = what.length = past.length = t;
+      else this.things.length = this.within.length = what.length = past.length = t;
       return any;
     };
-    take(this.root, -1, 0);
+    take(this.root, -1, 0, null);
+    this.grouped = this.within.some((g) => g !== null);
     this.count = this.nodes.length;
     this.end = Int32Array.from(end);
     this.up = Int32Array.from(up);
@@ -164,7 +172,7 @@ export class Block {
           o.updateMatrixWorld(true);
           done = end[i]!;
           other = still;
-        } else if (k & ODD) {
+        } else if (k & ODD || !o.matrixWorldAutoUpdate || (o as { pivot?: unknown }).pivot) {
           if (o.matrixAutoUpdate) o.updateMatrix();
           if (o.matrixWorldAutoUpdate) multiply(world[i]!, p < 0 ? scene : world[p]!, local[i]!);
           o.matrixWorldNeedsUpdate = false;
@@ -192,11 +200,11 @@ export class Block {
         continue;
       }
       if (o.matrixAutoUpdate) {
-        if (k & ODD) o.updateMatrix();
+        if (k & ODD || (o as { pivot?: unknown }).pivot) o.updateMatrix();
         else compose(local[i]!, spot[i]!, turn[i]!, size[i]!);
       }
       const p = up[i]!;
-      if (!(k & ODD) || o.matrixWorldAutoUpdate) multiply(world[i]!, p < 0 ? scene : world[p]!, local[i]!);
+      if (o.matrixWorldAutoUpdate) multiply(world[i]!, p < 0 ? scene : world[p]!, local[i]!);
       o.matrixWorldNeedsUpdate = false;
       i++;
     }

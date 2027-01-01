@@ -11,7 +11,7 @@ export interface EisenkernOptions {
   canvas?: HTMLCanvasElement;
   /** Four samples a pixel (default: false). */
   antialias?: boolean;
-  /** The page shows through where nothing is drawn (default: false). */
+  /** The page shows through where nothing is drawn (default: false: nowhere, whatever alpha a material leaves in the picture). */
   alpha?: boolean;
   /** Which graphics card, where there are two (default: the browser's choice; Chrome on Windows always takes its own). */
   powerPreference?: GPUPowerPreference;
@@ -28,9 +28,11 @@ export interface EisenkernOptions {
 
 /** What a frame took. */
 export interface EisenkernInfo {
-  /** Objects drawn, in all passes (the shadow maps' too), and the draw calls given for them. */
+  /** Objects drawn, in all passes (the shadow maps' too), and the draw calls that took, recorded ones among them. */
   draws: number;
   calls: number;
+  /** Render bundles handed over: recorded draws the page no longer gives one by one. */
+  bundles: number;
   /** With `timing`, those of the batches the card draws by itself are in it, as of a few frames ago. */
   triangles: number;
   /** Shaders translated and pipelines made so far. */
@@ -91,6 +93,12 @@ export class Eisenkern {
     try {
       // Nothing is ever shown on its canvas.
       webgl.setSize(1, 1, false);
+      // Hooks of the page's that ask it how large the picture is (lines of a width in pixels do) hear the real size.
+      const size = (ratio: number): [number, number] => [(all.canvas.width / webgl.getPixelRatio()) * ratio, (all.canvas.height / webgl.getPixelRatio()) * ratio];
+      webgl.getSize = (to) => to.set(...size(1));
+      webgl.getDrawingBufferSize = (to) => to.set(...size(webgl.getPixelRatio()));
+      webgl.getViewport = (to) => to.set(0, 0, ...size(1));
+      webgl.getCurrentViewport = (to) => to.set(0, 0, ...size(webgl.getPixelRatio()));
       webgl.shadowMap.enabled = true;
       compileOnUse(webgl.getContext() as WebGL2RenderingContext);
       const engine = await Engine.create(webgl, all, adapter);

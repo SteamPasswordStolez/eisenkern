@@ -195,7 +195,9 @@ export class Resources {
     const itemSize = attr.itemSize;
     // WebGL turns integer data into floats for a float input; WebGPU wants the shader's own kind.
     const native = formatOf(array, itemSize, attr.normalized, integer);
-    if (native) {
+    // (Instances that share a value, so many to one: WebGPU moves on with every instance.)
+    const each = step === 'instance' ? (((inter ? inter.data : attr) as THREE.InstancedBufferAttribute).meshPerAttribute ?? 1) : 1;
+    if (native && each === 1) {
       const bytes = (array as unknown as { BYTES_PER_ELEMENT: number }).BYTES_PER_ELEMENT;
       const own = inter ? inter.data : (attr as THREE.BufferAttribute);
       const { buffer, at, size } = this.buffer(own, array as unknown as ArrayBufferView, version, GPUBufferUsage.VERTEX, own);
@@ -205,8 +207,9 @@ export class Resources {
     // 3-component 8 / 16-bit (or odd) data: as floats.
     let c = this.converted.get(attr);
     if (!c || c.version !== version) {
-      const out = new Float32Array(attr.count * itemSize);
-      for (let i = 0; i < attr.count; i++) for (let k = 0; k < itemSize; k++) out[i * itemSize + k] = attr.getComponent(i, k);
+      const count = attr.count * each;
+      const out = new Float32Array(count * itemSize);
+      for (let i = 0; i < count; i++) for (let k = 0; k < itemSize; k++) out[i * itemSize + k] = attr.getComponent(Math.floor(i / each), k);
       c = { data: out, version };
       this.converted.set(attr, c);
     }
@@ -302,10 +305,11 @@ export class Resources {
     if (rt) return this.uploadRenderTarget(tex, rt, dim, old);
     const any = tex as THREE.Texture & { isDataTexture?: boolean; isDataArrayTexture?: boolean; isData3DTexture?: boolean; isCompressedTexture?: boolean; isCubeTexture?: boolean };
     if (any.isCompressedTexture || any.isCubeTexture) return this.refuse(tex, any.isCubeTexture ? 'cube textures are' : 'compressed textures are');
-    const img = tex.image as { width: number; height: number; depth?: number; data?: ArrayBufferView } | null;
+    const img = sizeOf(tex.image);
     if (!img || !img.width || !img.height) return null;
-    const data = img.data;
-    const layers = any.isDataArrayTexture || any.isData3DTexture ? (img.depth ?? 1) : 1;
+    const layered = any.isDataArrayTexture || any.isData3DTexture;
+    const data = img.data && tex.flipY && !layered ? turned(img.data, img.height) : img.data;
+    const layers = layered ? (img.depth ?? 1) : 1;
     const format = textureFormat(tex);
     if (!format) return this.refuse(tex, `format ${tex.format} with type ${tex.type} is`);
     // Smaller sizes the texture brings itself, as three takes them.
@@ -349,7 +353,7 @@ export class Resources {
     // The same GPU texture keeps its view (and so the bind groups using it) when only its contents changed.
     const prev = sameSize ? this.textures.get(tex) : undefined;
     const binding: TextureBinding = prev && prev.texture === texture && prev.dim === dim ? prev.binding : { view: texture.createView({ dimension: dim }), filterable: kind === 'float' && (!FLOAT32_FORMATS.has(format) || this.float32Filterable), kind };
-    const again: Again | undefined = prev?.binding === binding && data && any.isDataTexture && layers === 1 && mips === 1 ? {
+    const again: Again | undefined = prev?.binding === binding && data && data === img.data && any.isDataTexture && layers === 1 && mips === 1 ? {
       data, format: tex.format, type: tex.type, height: img.height, to: { texture }, bytes: new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength),
       layout: { bytesPerRow: img.width * bytesPerTexel(format), rowsPerImage: img.height }, size: [img.width, img.height, 1],
     } : undefined;
@@ -485,6 +489,31 @@ export class Resources {
     }
     return s;
   }
+}
+
+interface Picture {
+  width: number;
+  height: number;
+  depth?: number;
+  data?: ArrayBufferView;
+}
+
+/** A picture's own size: an element in the page has the one it is shown in as its `width`. */
+function sizeOf(image: unknown): Picture | null {
+  const i = image as (Picture & Partial<HTMLImageElement & HTMLVideoElement & VideoFrame>) | null | undefined;
+  if (!i) return null;
+  const width = i.naturalWidth || i.videoWidth || i.displayWidth;
+  const height = i.naturalHeight || i.videoHeight || i.displayHeight;
+  return width && height ? { width, height } : i;
+}
+
+/** The rows of a picture the other way round (`flipY`). */
+function turned(data: ArrayBufferView, rows: number): ArrayBufferView {
+  const from = new Uint8Array(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength);
+  const row = from.length / rows;
+  const out = new Uint8Array(from.length);
+  for (let y = 0; y < rows; y++) out.set(from.subarray(y * row, (y + 1) * row), (rows - 1 - y) * row);
+  return out;
 }
 
 /** From the first element of the ranges to the last. */

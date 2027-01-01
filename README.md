@@ -7,6 +7,7 @@ A WebGPU engine that draws ordinary three.js scenes, with materials that look as
 ![The example scene, drawn by EISENKERN](docs/example.webp)
 
 **[Open the example in your browser](https://steampasswordstolez.github.io/eisenkern/)**: the same scene drawn by EISENKERN and by three.js, one click apart.
+**[Does it draw the same on your graphics card?](https://steampasswordstolez.github.io/eisenkern/test/)** A page that finds out in about a minute.
 
 ## Why it exists
 
@@ -101,8 +102,8 @@ Options, members and what they default to stand in [src/index.ts](src/index.ts).
 It is not on npm. Make a package of it and install that. (Not the folder itself: it would bring a second three.js along.)
 
 ```bash
-npm install && npm run build && npm pack                      # here: makes eisenkern-1.1.0.tgz
-npm install three@0.186.1 ../eisenkern/eisenkern-1.1.0.tgz    # in your project
+npm install && npm run build && npm pack                      # here: makes eisenkern-1.1.1.tgz
+npm install three@0.186.1 ../eisenkern/eisenkern-1.1.1.tgz    # in your project
 ```
 
 This was tried with Vite. Other bundlers have to understand `new Worker(new URL(...))`.
@@ -117,8 +118,12 @@ This was tried with Vite. Other bundlers have to understand `new Worker(new URL(
 | **Light** | ambient, hemisphere, directional, point, spot and `RectAreaLight`, `LightProbe`; shadow maps (PCF) of directional and spot lights; `Fog` and `FogExp2` |
 | **The rest** | every tone mapping three.js has, transparency and blending, `alphaTest`, layers, `renderOrder`, orthographic cameras, 4x antialiasing |
 
-Each of these was drawn in a small scene of its own, by the engine and by three.js's renderer, and compared pixel by pixel. They came out the
-same but for rounding, and for the edges of lines.
+Each of these is drawn in a small scene of its own, by the engine and by three.js's renderer, and compared pixel by pixel. Many are changed
+while they are drawn, or frozen first. On the two cards below all 125 come out the same but for rounding, and a line may lie a pixel to one side.
+
+That comparison is a page of this repository. [Open it](https://steampasswordstolez.github.io/eisenkern/test/), or run `npm run dev` and go to `/test/`.
+It shows what differs on your graphics card and ends in one line to copy. If something does, an
+[issue](https://github.com/SteamPasswordStolez/eisenkern/issues) with that line in it is the most useful thing you can send.
 
 Not yet, and perhaps never:
 
@@ -126,7 +131,6 @@ Not yet, and perhaps never:
 * render targets, `EffectComposer` and other post-processing, `scene.overrideMaterial`
 * transmission, VSM shadows, and shadows of point lights (the light itself shines)
 * compressed textures, cube textures, stencil, clipping planes, wireframes (they are drawn filled)
-* an object's `onAfterRender`
 * WebXR
 * TSL and node materials (those are what three.js's own `WebGPURenderer` is for)
 
@@ -165,7 +169,8 @@ turns, twice each.
 | Draw calls | 143 | 466 |
 
 What to keep in mind: this was the whole engine inside the game, not the part that lies here. The timers of WebGL and of WebGPU don't
-cover quite the same work, so read the first two rows as a rough guide. Over all its cores together the processor had about as much to do
+cover quite the same work, so read the first two rows as a rough guide. Draw calls aren't counted alike either: three.js counts a whole
+`BatchedMesh` as one, however many it makes of it, and the engine counts each. Over all its cores together the processor had about as much to do
 either way.
 
 Not everything gains. On an Intel UHD 630, the graphics that come with many processors, the example takes the card longer with EISENKERN than

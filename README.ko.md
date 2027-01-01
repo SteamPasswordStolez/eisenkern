@@ -7,6 +7,7 @@
 ![아이젠케른으로 그린 예제 장면](docs/example.webp)
 
 **[예제를 브라우저에서 바로 열기](https://steampasswordstolez.github.io/eisenkern/)**: 같은 장면을 아이젠케른과 three.js로 번갈아 그려 볼 수 있습니다.
+**[내 그래픽 카드에서도 똑같이 그리는지 알아보기](https://steampasswordstolez.github.io/eisenkern/test/)**: 1분쯤 걸립니다.
 
 ## 왜 만들었나
 
@@ -98,8 +99,8 @@ freeze(level);
 npm에는 올리지 않았습니다. 꾸러미로 묶어서 설치해 주세요. 폴더를 그대로 설치하면 three.js가 둘이 됩니다.
 
 ```bash
-npm install && npm run build && npm pack                      # 여기서: eisenkern-1.1.0.tgz가 나옵니다
-npm install three@0.186.1 ../eisenkern/eisenkern-1.1.0.tgz    # 내 프로젝트에서
+npm install && npm run build && npm pack                      # 여기서: eisenkern-1.1.1.tgz가 나옵니다
+npm install three@0.186.1 ../eisenkern/eisenkern-1.1.1.tgz    # 내 프로젝트에서
 ```
 
 Vite로 시험했습니다. 다른 번들러라면 `new Worker(new URL(...))`를 알아들어야 합니다.
@@ -114,8 +115,12 @@ Vite로 시험했습니다. 다른 번들러라면 `new Worker(new URL(...))`를
 | **빛** | 앰비언트, 헤미스피어, 디렉셔널, 포인트, 스포트 라이트, `RectAreaLight`, `LightProbe`. 디렉셔널과 스포트 라이트의 그림자(PCF). `Fog`와 `FogExp2` |
 | **그 밖에** | three.js에 있는 톤 매핑 전부, 투명과 블렌딩, `alphaTest`, 레이어, `renderOrder`, 직교 카메라, 4배 안티에일리어싱 |
 
-하나마다 작은 장면을 만들어 이 엔진과 three.js의 렌더러로 그리고, 픽셀 하나하나를 견주었습니다. 반올림에서 생기는 차이와 선의 가장자리를 빼면
-똑같이 나왔습니다.
+하나마다 작은 장면을 만들어 이 엔진과 three.js의 렌더러로 그리고, 픽셀 하나하나를 견줍니다. 그리는 도중에 바꾸는 장면과 먼저 얼려 두는 장면도
+많습니다. 아래의 그래픽 카드 둘에서는 125개가 모두 똑같이 나옵니다. 반올림에서 생기는 차이가 있고, 선은 한 픽셀 옆에 놓일 수 있습니다.
+
+견주는 일은 이 저장소에 있는 페이지가 합니다. [바로 열어 보거나](https://steampasswordstolez.github.io/eisenkern/test/), `npm run dev`를 켜고
+`/test/`로 가면 됩니다. 쓰고 계신 그래픽 카드에서 무엇이 다르게 나오는지 보여 주고, 끝에 복사할 한 줄을 적어 줍니다. 다른 것이 있으면 그 한 줄을
+[이슈](https://github.com/SteamPasswordStolez/eisenkern/issues)에 붙여 주세요. 가장 큰 도움이 됩니다.
 
 아직 못 그리고, 앞으로도 못 그릴 수 있는 것입니다.
 
@@ -123,7 +128,6 @@ Vite로 시험했습니다. 다른 번들러라면 `new Worker(new URL(...))`를
 * 렌더 타깃, `EffectComposer` 같은 후처리, `scene.overrideMaterial`
 * 투과 재질, VSM 그림자, 포인트 라이트의 그림자(빛은 나옵니다)
 * 압축 텍스처, 큐브 텍스처, 스텐실, 클리핑 평면, 와이어프레임(채워서 그립니다)
-* 물체의 `onAfterRender`
 * WebXR
 * TSL과 노드 재질(이것은 three.js의 `WebGPURenderer`가 맡는 일입니다)
 
@@ -161,7 +165,8 @@ Vite로 시험했습니다. 다른 번들러라면 `new Worker(new URL(...))`를
 | 그리라고 시킨 횟수 | 143 | 466 |
 
 읽을 때 알아 두면 좋은 것이 있습니다. 게임에 들어 있는 엔진 전체로 잰 값이지, 여기 있는 부분만으로 잰 값이 아닙니다. WebGL과 WebGPU의
-타이머는 재는 범위가 똑같지 않으니 위의 두 줄은 어림으로만 봐 주세요. 모든 코어를 합치면 프로세서가 하는 일은 양쪽이 비슷했습니다.
+타이머는 재는 범위가 똑같지 않으니 위의 두 줄은 어림으로만 봐 주세요. 그리라고 시킨 횟수도 세는 법이 다릅니다. three.js는 `BatchedMesh` 하나를
+몇 번에 나누어 그리든 한 번으로 세고, 엔진은 나눈 만큼 다 셉니다. 모든 코어를 합치면 프로세서가 하는 일은 양쪽이 비슷했습니다.
 
 언제나 빨라지는 것도 아닙니다. 프로세서에 딸린 내장 그래픽인 인텔 UHD 630에서는, 페이지가 할 일은 훨씬 줄지만 그래픽 카드는 three.js의
 렌더러로 그릴 때보다 예제 장면을 그리는 데 더 오래 걸립니다. 대부분은 그리는 순서 때문이고, `gpuCulling: false`로 하면 three.js처럼 페이지가

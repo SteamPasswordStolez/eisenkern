@@ -7,6 +7,9 @@
  * So the announcement itself is heard, and passed on to those it concerns: a geometry somebody watches has a count of
  * the changes to anything it is made of, a material one of the changes to its textures. What still stands is seen from
  * one number. (One count for all textures would not do: some texture changes in every frame.)
+ *
+ * What three reads anew at every draw without an announcement, an attribute put straight into `geometry.attributes` or
+ * another index, is compared once a geometry and frame (`lookAtShape`), however many draws share it.
  */
 import * as THREE from 'three';
 
@@ -26,7 +29,20 @@ export const moved: Stamp = { n: 0 };
 const STAMPS = Symbol('stamps');
 type Source = { [STAMPS]?: Set<Stamp> };
 
-const geometries = new WeakMap<THREE.BufferGeometry, Stamp>();
+/** A geometry's count, and what it was made of when it was last looked at. */
+export interface Shape extends Stamp {
+  looked: number;
+  index: unknown;
+  /** The three attributes nearly every shape has, by their names: thousands of shapes are looked at in a frame. */
+  position: unknown;
+  normal: unknown;
+  uv: unknown;
+  /** Others somebody draws with, there or not. */
+  names: string[];
+  held: unknown[];
+}
+
+const geometries = new WeakMap<THREE.BufferGeometry, Shape>();
 
 function step(s: Stamp): void {
   s.n++;
@@ -41,15 +57,44 @@ function listen(source: Source, stamp: Stamp): void {
 }
 
 /** The geometry's count: which attributes and index it has, and what is in those `watchAttribute` was told of. */
-export function geometryStamp(geometry: THREE.BufferGeometry): Stamp {
+export function geometryStamp(geometry: THREE.BufferGeometry): Shape {
   install();
   let s = geometries.get(geometry);
-  if (!s) geometries.set(geometry, (s = { n: 0 }));
+  if (!s) {
+    const { index, attributes } = geometry;
+    geometries.set(geometry, (s = { n: 0, also: undefined, looked: -1, index, position: attributes.position, normal: attributes.normal, uv: attributes.uv, names: [], held: [] }));
+  }
   return s;
 }
 
-/** From now on a change of the attribute (or index) moves the geometry's count. */
-export function watchAttribute(attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | null | undefined, stamp: Stamp): void {
+/** Moves the count if the geometry is made of something else than when it was last looked at; once a frame is enough (`looked`). */
+export function lookAtShape(geometry: THREE.BufferGeometry, s: Shape, frame: number): void {
+  s.looked = frame;
+  const { attributes: a, index } = geometry;
+  const { names, held } = s;
+  let other = index !== s.index || a.position !== s.position || a.normal !== s.normal || a.uv !== s.uv;
+  for (let i = 0; i < names.length; i++) {
+    const now = a[names[i]!];
+    if (now === held[i]) continue;
+    held[i] = now;
+    other = true;
+  }
+  if (!other) return;
+  s.index = index;
+  s.position = a.position;
+  s.normal = a.normal;
+  s.uv = a.uv;
+  step(s);
+}
+
+/** From now on a change of the attribute (`null`: of the index) moves the geometry's count, and so does another one in its place. */
+export function watchAttribute(geometry: THREE.BufferGeometry, name: string | null, stamp: Shape): void {
+  const attribute = name === null ? geometry.index : geometry.attributes[name];
+  if (name !== null && name !== 'position' && name !== 'normal' && name !== 'uv') {
+    const at = stamp.names.indexOf(name);
+    if (at < 0) stamp.names.push(name);
+    stamp.held[at < 0 ? stamp.names.length - 1 : at] = attribute;
+  }
   if (!attribute) return;
   listen(((attribute as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (attribute as THREE.InterleavedBufferAttribute).data : attribute) as Source, stamp);
 }

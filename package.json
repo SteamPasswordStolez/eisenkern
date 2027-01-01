@@ -1,6 +1,6 @@
 {
   "name": "eisenkern",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A WebGPU engine that draws plain three.js scenes, with the shaders three.js itself writes for them.",
   "license": "MIT",
   "homepage": "https://github.com/SteamPasswordStolez/eisenkern#readme",
@@ -30,9 +30,9 @@
     "gpu-driven"
   ],
   "scripts": {
-    "dev": "vite example --config vite.config.ts",
-    "build": "vite build --config vite.config.ts && tsc -p tsconfig.build.json",
-    "example": "vite build example --config vite.config.ts --mode example",
+    "dev": "vite",
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "example": "vite build example --config vite.config.ts --mode example && vite build test --config vite.config.ts --mode test",
     "check": "tsc --noEmit"
   },
   "peerDependencies": {

@@ -3,7 +3,7 @@ import { startTranslator, translateProgram, type WgslProgram } from './translate
 import type { ShaderPair, Translation, Work } from './warmup';
 
 // Bump when glsl.ts, loosen.ts, the naga build or the serialized WgslProgram changes.
-const VERSION = 1;
+const VERSION = 2;
 const STORE = 'programs';
 
 function openCache(): Promise<IDBDatabase | null> {

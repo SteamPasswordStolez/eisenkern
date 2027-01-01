@@ -64,6 +64,10 @@ Most of a frame is what the last one was. The aim is not to find that out again 
 * **Changes are heard, not looked for** (`changeWatch.ts`). three notices a new version of an attribute or a texture by
   comparing numbers before every draw. Here the announcement itself is caught: `needsUpdate`, `setAttribute`, `add`, `remove` and
   their like leave a mark on those they concern. Something without a mark is as it was.
+* **What three reads anew without being told, is read anew here.** Blending, depth and the like are the pipeline's in WebGPU, but a page may
+  change `depthTest` or `blending` at any time and three.js takes it at the next draw. So the engine looks at that once a material and frame
+  (`laid` in `engine.ts`), at the attributes and the index a geometry holds once a geometry and frame (`lookAtShape`), and compares one number
+  from then on. `test/` changes each of these while it is being drawn and compares the pictures.
 * **Values have a place for good** (`uniformStore.ts`). Every object and every material owns a stretch of one uniform buffer. A
   value is written over in place, and only a stretch that holds something else afterwards is sent.
 * **Commands are recorded.** A draw that has been the same for a few frames is put into a render bundle and replayed from then
@@ -106,13 +110,14 @@ the feature `indirect-first-instance`.
 
 * There must be **one copy of three** in the page. Importing the engine patches three's prototypes to hear of changes, and a
   second copy tells it nothing.
-* **Tell three what you change**, in three's ways: `needsUpdate = true`, `setAttribute`, `setIndex`, `add`, `remove`. Writing to
-  `object.children`, to `geometry.attributes.position` or to an attribute's `version` directly goes unheard. Colours, numbers and
-  uniforms of a material, visibility, layers and matrices may change at any time, as ever.
+* **Tell three what you change**, in three's ways: `needsUpdate = true`, `add`, `remove`. Writing to `object.children` or to an attribute's
+  `version` directly goes unheard. Whatever three.js takes without `needsUpdate` may change at any time, as ever: colours, numbers and uniforms of a
+  material, how it blends and tests the depth, visibility, layers, matrices, which attributes a geometry has.
 * **Frozen means frozen.** To move something under a frozen object, call its `updateMatrix()`; to change its material, set
   `needsUpdate` on it.
-* **Hooks.** `onBeforeRender` and `onAfterRender` of the scene are called, and `onBeforeRender` of an object, except for a batch that is
-  culled on the GPU. An object's `onAfterRender` is not: when the engine gets there, nothing has been drawn yet.
+* **Hooks.** `onBeforeRender` and `onAfterRender` of the scene, of an object and (the first) of a material are called where three calls them, for
+  a batch that is culled on the GPU as well only the second. When they are called nothing has been drawn yet: the commands of a frame are
+  handed over together at its end. What a hook asks the renderer it is given for its size gets the picture's.
 
 **If you change it**
 
