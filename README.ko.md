@@ -6,6 +6,8 @@
 
 ![아이젠케른으로 그린 예제 장면](docs/example.webp)
 
+**[예제를 브라우저에서 바로 열기](https://steampasswordstolez.github.io/eisenkern/)**: 같은 장면을 아이젠케른과 three.js로 번갈아 그려 볼 수 있습니다.
+
 ## 왜 만들었나
 
 [Strikegy](https://strikegy.xyz)는 브라우저에서 바로 하는 1인칭 슈팅 게임이고, three.js로 만들었습니다. 한 맵에서 많게는 128명이

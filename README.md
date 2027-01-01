@@ -6,6 +6,8 @@ A WebGPU engine that draws ordinary three.js scenes, with materials that look as
 
 ![The example scene, drawn by EISENKERN](docs/example.webp)
 
+**[Open the example in your browser](https://steampasswordstolez.github.io/eisenkern/)**: the same scene drawn by EISENKERN and by three.js, one click apart.
+
 ## Why it exists
 
 [Strikegy](https://strikegy.xyz) is a first-person shooter that runs in the browser, built on three.js. With up to 128
