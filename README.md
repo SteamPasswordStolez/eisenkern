@@ -145,7 +145,7 @@ that has shadows, effects and an upscaler of its own built in.
 * The interface will change, and not always gently. Pin the version you use.
 * There is no promise of support. Issues and pull requests may wait for a long time, or stay unanswered.
 * It has hardly been used outside the game. This part of it was tried on two graphics cards, both under Windows: a GTX 1660 Ti in Edge
-  and an Intel UHD 630 in Chromium. Look at the example, try it on your scene, and compare it with `WebGLRenderer` before you rely on it.
+  and an Intel UHD 630 in Chromium. The larger version in the game has been seen running on a Mac with an M2 Max too. Look at the example, try it on your scene, and compare it with `WebGLRenderer` before you rely on it.
 
 ## Numbers
 
