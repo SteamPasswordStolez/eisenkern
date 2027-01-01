@@ -1,0 +1,6 @@
+node_modules
+dist
+example/dist
+shaderxlate/target
+*.log
+.DS_Store

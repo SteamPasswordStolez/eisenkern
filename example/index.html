@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>EISENKERN: the same scene, twice</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0c0f14; color: #e8ecf2; font: 13px/1.5 system-ui, sans-serif; }
+      canvas { position: fixed; inset: 0; display: block; touch-action: none; }
+      canvas.away { visibility: hidden; }
+      #panel { position: fixed; top: 16px; left: 16px; width: 252px; padding: 14px 16px 12px; background: rgb(12 15 20 / 82%); border: 1px solid rgb(255 255 255 / 10%); }
+      #choice { display: flex; margin: 0 0 12px; }
+      #choice button { flex: 1; padding: 7px 4px; border: 1px solid rgb(255 255 255 / 18%); background: none; color: #9aa4b2; font: inherit; cursor: pointer; }
+      #choice button + button { border-left: 0; }
+      #choice button[aria-pressed='true'] { background: #d9dee6; color: #0c0f14; font-weight: 600; }
+      #choice button:disabled { cursor: default; opacity: 0.45; }
+      dl { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; }
+      dt { color: #9aa4b2; }
+      dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+      p { margin: 10px 0 0; color: #9aa4b2; }
+    </style>
+  </head>
+  <body>
+    <div id="panel">
+      <div id="choice">
+        <button type="button" data-by="eisenkern" aria-pressed="true">EISENKERN</button>
+        <button type="button" data-by="three" aria-pressed="false">three.js (WebGL)</button>
+      </div>
+      <dl>
+        <dt>Frames a second</dt><dd id="fps">–</dd>
+        <dt>Page, a frame</dt><dd id="page">–</dd>
+        <dt>Graphics card, a frame</dt><dd id="card">–</dd>
+        <dt>Draw calls</dt><dd id="calls">–</dd>
+        <dt>Triangles</dt><dd id="triangles">–</dd>
+      </dl>
+      <p id="note">Loading …</p>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
