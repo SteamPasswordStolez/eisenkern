@@ -156,28 +156,33 @@ that has shadows, effects and an upscaler of its own built in.
 
 ## Numbers
 
-These are from the game's public patch notes (version 2.0.0, December 2026). The same version of the game was drawn by three.js's WebGL 2
-renderer and by EISENKERN: the map Ashfall, 64 against 64, ultra settings, 1920x1080, on a GTX 1660 SUPER with a Xeon E5-2690 v4, by
-turns, twice each.
+Version 2.1.1 of the game, as it was online on January 1, 2027, was drawn by three.js's WebGL 2 renderer and by EISENKERN, by turns: the map
+Ashfall, 64 against 64, ultra settings, 1920x1080. The graphics card's time was measured on a GTX 1660 SUPER, at least twice each, the processor's on
+a Xeon E5-2643 v4 in another computer, three times each.
 
 | One frame | three.js, WebGL 2 | EISENKERN |
 | --- | --- | --- |
-| Graphics card, mean | 5.0 ms | 4.0 ms |
-| Graphics card, slowest 1% | 14.0 ms | 5.4 ms |
-| Processor, telling the card what to draw | 4.8 ms | 4.1 ms |
-| Processor, all of the page's work | 7.0 ms | 6.4 ms |
-| Triangles | 1.78 million | 1.86 million |
-| Draw calls | 143 | 466 |
+| Graphics card, mean | 4.7 ms | 3.9 ms |
+| Graphics card, slowest 1% | 5.9 ms | 4.9 ms |
+| Processor, telling the card what to draw | 5.8 ms | 4.4 ms |
+| Processor, all of the page's work | 8.1 ms | 6.9 ms |
+| Triangles | 1.90 million | 1.85 million |
+| Draw calls | 163 | 497 |
 
-What to keep in mind: this was the whole engine inside the game, not the part that lies here. The timers of WebGL and of WebGPU don't
-cover quite the same work, so read the first two rows as a rough guide. Draw calls aren't counted alike either: three.js counts a whole
-`BatchedMesh` as one, however many it makes of it, and the engine counts each. Over all its cores together the processor had about as much to do
-either way.
+Until that day this table gave the card's slowest 1% as 14.0 ms against 5.4. That was wrong, in our favour: WebGL's timer also counts the time
+the card waits for the page's next command, and EISENKERN hands over a whole frame at once. Now the card gets other work after every frame, so
+that it never waits and runs at the same clock for both.
 
-Not everything gains. On an Intel UHD 630, the graphics that come with many processors, the example takes the card longer with EISENKERN than
-with three.js's renderer, though the page has much less to do. Most of that is the order things are drawn in; `gpuCulling: false` has the page
-sort them, as three.js does. And a scene with a few dozen meshes has nothing to gain at all. The example
-tells both times for your own machine.
+What to keep in mind: this was the whole engine inside the game, not the part that lies here, and the three.js side has shortcuts of the game's
+own as well. What the card gains depends on the card: on a GTX 1060 3GB, on another map, EISENKERN took it 10% longer (measured once). Draw
+calls aren't counted alike: three.js counts a whole `BatchedMesh` as one, however many it makes of it, and the engine counts each. Over all its
+cores together the processor had about as much to do either way.
+
+Not everything gains. In the example the page needs 0.3 ms for a frame instead of 8 (Xeon E5-2643 v4), but the card takes longer with EISENKERN
+than with three.js's renderer: 2.1 ms instead of 1.7 on an RTX 3060, and about a third longer on an Intel UHD 630, the graphics that come with
+many processors. On the UHD 630 most of that is the order things are drawn in; `gpuCulling: false` has the page sort them, as three.js does. And a scene with a few
+dozen meshes has nothing to gain at all. The example shows both times for your own machine, but go by the page's: the card's time for three.js
+holds its waiting as well there, and looks longer than it is.
 
 ## Where the ideas come from
 

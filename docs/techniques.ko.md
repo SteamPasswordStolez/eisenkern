@@ -864,7 +864,7 @@ WebGPU의 타임스탬프 쿼리로 패스마다 시작과 끝을 찍습니다. 
 °C가 되고, 잰 시간의 47 % 동안 스스로 속도를 늦췄습니다.
 
 **겪은 문제:** WebGL의 타이머와 WebGPU의 타이머는 서로 다른 범위를 잽니다. UHD 630에서 WebGPU가 8~10 ms 느려 보였는데, 여러 프레임을
-스톱워치로 재니 3.4 ms였습니다. 게임 안의 성능 표시는 한동안 숨은 WebGL 캔버스를 재고 있었습니다. 카드가 5.9 ms를 쓰는데 2.45 ms라고 적었습니다.
+스톱워치로 재니 3.4 ms였습니다. 게임 안의 성능 표시는 한동안 숨은 WebGL 캔버스를 재고 있었습니다. 카드가 5.9 ms를 쓰는데 2.45 ms라고 적었습니다. 빌린 리눅스 컴퓨터에서는 거꾸로였습니다. WebGL의 타이머가 카드가 다음 명령을 기다리는 시간까지 세어서, three.js의 가장 느린 1 %가 6 ms가 아니라 13 ms로 나왔습니다. 그 뒤로는 재는 동안 프레임마다 카드에 다른 일을 더 주어, 기다리지 않고 최고 클럭에 머물게 합니다.
 
 *GUSS:* [example/clock.ts](https://github.com/SteamPasswordStolez/guss/blob/main/example/clock.ts)는 그대로 가져다 쓸 수 있는 작은 패스 타이머입니다.
 *더 읽을거리:* [타임스탬프의 정밀도(크롬)](https://developer.chrome.com/docs/web-platform/webgpu/developer-features),

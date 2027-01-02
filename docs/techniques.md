@@ -885,7 +885,7 @@ rounds by it. After two minutes of play our laptop's card was at 87 °C and slow
 
 **What went wrong:** the timers of WebGL and WebGPU don't cover the same work. On a UHD 630 they made WebGPU look 8 to 10 ms slower; a
 stopwatch over many frames said 3.4. And our own display in the game once timed a hidden WebGL canvas: it showed 2.45 ms where the card took
-5.9.
+5.9. On a rented Linux PC the error went the other way: WebGL's timer also counted the time the card waited for the page's next command, and the slowest 1 % of three.js's frames seemed to take it 13 ms instead of 6. Since then the card gets work of its own after every frame while we measure, so that it never waits and stays at its top clock.
 
 *GUSS:* [example/clock.ts](https://github.com/SteamPasswordStolez/guss/blob/main/example/clock.ts) is a small timer for passes to copy.
 *More to read:* [Chrome on timestamp precision](https://developer.chrome.com/docs/web-platform/webgpu/developer-features),

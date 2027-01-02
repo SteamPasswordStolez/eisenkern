@@ -86,8 +86,8 @@ table. A few indirect draws for each shape then draw them all. They go by size o
 things hide far ones before those are shaded. As long as no instance comes or goes, the processor has the same little to do for ten
 instances and for ten thousand.
 
-That order is rougher than three's, which sorts its list, and shadow maps go without one. A fast card hardly notices. An Intel UHD 630
-does: with `gpuCulling: false`, where the page sorts, it took 32 ms for a frame of the example instead of 47, and the page 10 ms or more
+That order is rougher than three's, which sorts its list, and shadow maps go without one. How much that matters depends on the card. All in all an RTX 3060 takes 2.1 ms for the example, and 1.7 with
+three's renderer. An Intel UHD 630 feels the order most: with `gpuCulling: false`, where the page sorts, it took 32 ms for a frame of the example instead of 47, and the page 10 ms or more
 instead of 1.
 
 With `occlusionCulling` the main view goes in two phases, so that nothing visible is ever missing:
